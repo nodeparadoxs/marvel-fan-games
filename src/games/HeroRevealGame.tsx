@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { Eye, ZoomIn, RefreshCw, Copy, Check, ArrowRight } from 'lucide-react';
+import { BlurIcon, ZoomIcon, ResetIcon, CopyIcon, CheckBadgeIcon, type GameMeta } from '../components/Icons';
+import { NextGameButton } from '../components/GameFlow';
 import { AutocompleteInput, type AcOption } from '../components/AutocompleteInput';
 import { api } from '../lib/api';
 import type { CatalogCharacter, CharFeedback } from '../lib/types';
@@ -26,12 +27,15 @@ interface Props {
   onComplete?: (res: { status: 'won' | 'lost'; guesses: number; max: number }, state: HeroState) => void;
   onNewRound?: () => void;
   onNextGame?: () => void;
+  nextGame?: GameMeta | null;
+  allDone?: boolean;
+  onBragFull?: () => void;
 }
 
 const BLUR_STEPS = [26, 18, 12, 7, 3.5, 1.2, 0];
 const ZOOM_STEPS = [5.0, 3.4, 2.4, 1.7, 1.25, 1.05, 1.0];
 
-export function HeroRevealGame({ variant, mode, dateStr, dayNumber = 1, characters, initialData, restoredState, onComplete, onNewRound, onNextGame }: Props) {
+export function HeroRevealGame({ variant, mode, dateStr, dayNumber = 1, characters, initialData, restoredState, onComplete, onNewRound, onNextGame, nextGame, allDone, onBragFull }: Props) {
   const unlimited = variant === 'blur';
   const maxGuesses = initialData.maxGuesses || 6;
 
@@ -155,11 +159,11 @@ export function HeroRevealGame({ variant, mode, dateStr, dayNumber = 1, characte
   };
 
   return (
-    <div className="card game-card">
+    <div className="card game-card" style={{ '--game-accent': variant === 'blur' ? '#f5b731' : '#3b82f6', '--game-accent-soft': variant === 'blur' ? 'rgba(245, 183, 49, 0.16)' : 'rgba(59, 130, 246, 0.16)' } as React.CSSProperties}>
       <div className="game-header">
         <div>
-          <h2 className="game-title" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            {variant === 'blur' ? <Eye size={22} color="#f5b731" /> : <ZoomIn size={22} color="#3b82f6" />}
+          <h2 className="game-title game-title-row">
+            <span className="game-title-icon">{variant === 'blur' ? <BlurIcon size={22} accent="#f5b731" /> : <ZoomIcon size={22} accent="#3b82f6" />}</span>
             {variant === 'blur' ? 'Blurry Hero' : 'Zoomed Hero'}
           </h2>
           <p className="game-desc">
@@ -170,7 +174,7 @@ export function HeroRevealGame({ variant, mode, dateStr, dayNumber = 1, characte
         </div>
         {mode === 'unlimited' && (
           <button className="btn btn-ghost btn-sm" type="button" onClick={onNewRound}>
-            <RefreshCw size={14} /> New Hero
+            <ResetIcon size={14} /> New Hero
           </button>
         )}
       </div>
@@ -279,19 +283,15 @@ export function HeroRevealGame({ variant, mode, dateStr, dayNumber = 1, characte
             {mode === 'daily' && (
               <>
                 <button className="btn btn-ghost btn-sm" type="button" onClick={copyShare}>
-                  {copied ? <Check size={14} color="#4ade80" /> : <Copy size={14} />}
+                  {copied ? <CheckBadgeIcon size={14} style={{ color: '#4ade80' }} /> : <CopyIcon size={14} />}
                   {copied ? 'Copied Grid!' : 'Share Grid'}
                 </button>
-                {onNextGame && (
-                  <button className="btn btn-gold btn-sm" type="button" onClick={onNextGame}>
-                    Next Game <ArrowRight size={14} />
-                  </button>
-                )}
+                <NextGameButton nextGame={nextGame} onClick={onNextGame} allDone={allDone} onBragFull={onBragFull} />
               </>
             )}
             {mode === 'unlimited' && (
               <button className="btn btn-gold btn-sm" type="button" onClick={onNewRound}>
-                <RefreshCw size={14} /> Next Random Hero
+                <ResetIcon size={14} /> Next Random Hero
               </button>
             )}
           </div>

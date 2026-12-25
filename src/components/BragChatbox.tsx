@@ -1,8 +1,13 @@
-import React, { useEffect, useState, useRef } from 'react';
-import { Trophy, Send, Copy, Check, ChevronDown, ChevronUp, MessageSquare } from 'lucide-react';
+import React, { useEffect, useState, useRef, forwardRef, useImperativeHandle } from 'react';
+import { Send, ChevronDown, ChevronUp } from 'lucide-react';
+import { TrophyIcon, BragChatIcon, CopyIcon, CheckBadgeIcon } from './Icons';
 import { api } from '../lib/api';
 import type { ChatMessage, DailyResultsSummary, PublicUser } from '../lib/types';
 import { buildBragMessage } from '../lib/storage';
+
+export interface BragChatboxHandle {
+  triggerBrag: () => void;
+}
 
 interface Props {
   dayNumber: number;
@@ -12,7 +17,10 @@ interface Props {
   user: PublicUser | null;
 }
 
-export function BragChatbox({ dayNumber, dateStr, summary, overallStreak, user }: Props) {
+export const BragChatbox = forwardRef<BragChatboxHandle, Props>(function BragChatbox(
+  { dayNumber, dateStr, summary, overallStreak, user },
+  ref,
+) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [text, setText] = useState('');
   const [guestName, setGuestName] = useState(() => {
@@ -23,6 +31,7 @@ export function BragChatbox({ dayNumber, dateStr, summary, overallStreak, user }
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState('');
   const feedRef = useRef<HTMLDivElement>(null);
+  const sectionRef = useRef<HTMLElement>(null);
 
   const completedCount = Object.keys(summary).length;
 
@@ -80,8 +89,14 @@ export function BragChatbox({ dayNumber, dateStr, summary, overallStreak, user }
 
   const handleBrag = () => {
     const msg = buildBragMessage(dayNumber, dateStr, summary, overallStreak);
+    setExpanded(true);
+    sectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     postMessage(msg, true);
   };
+
+  useImperativeHandle(ref, () => ({
+    triggerBrag: handleBrag,
+  }));
 
   const handleCopy = async () => {
     const msg = buildBragMessage(dayNumber, dateStr, summary, overallStreak);
@@ -95,7 +110,7 @@ export function BragChatbox({ dayNumber, dateStr, summary, overallStreak, user }
   const msgCountSuffix = messages.length > 0 ? ' • ' + messages.length + ' msgs' : '';
 
   return (
-    <section className="card chatbox" aria-label="Brag Score Chatbox">
+    <section ref={sectionRef} className="card chatbox" aria-label="Brag Score Chatbox">
       <div className="chatbox-header">
         <button
           type="button"
@@ -104,18 +119,18 @@ export function BragChatbox({ dayNumber, dateStr, summary, overallStreak, user }
           style={{ background: 'none', border: 'none', color: 'inherit', padding: 0, cursor: 'pointer' }}
         >
           <span className="live-dot" />
-          <MessageSquare size={16} color="#f5b731" />
+          <BragChatIcon size={18} style={{ color: '#f5b731' }} />
           <span>Brag Box</span>
           <span style={{ fontSize: 12, color: 'var(--text-muted)', fontFamily: 'var(--font-body)', fontWeight: 600 }}>
-            ({completedCount}/7 done today{msgCountSuffix})
+            ({completedCount}/7 done{msgCountSuffix})
           </span>
         </button>
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
           <button className="btn btn-gold btn-sm" type="button" onClick={handleBrag} disabled={sending}>
-            <Trophy size={14} /> Brag Score
+            <TrophyIcon size={14} /> Brag Score
           </button>
           <button className="btn btn-ghost btn-sm" type="button" onClick={handleCopy} title="Copy score summary">
-            {copied ? <Check size={14} color="#4ade80" /> : <Copy size={14} />}
+            {copied ? <CheckBadgeIcon size={14} style={{ color: '#4ade80' }} /> : <CopyIcon size={14} />}
             {copied ? 'Copied' : 'Copy'}
           </button>
           <button className="btn btn-ghost btn-sm" type="button" onClick={() => setExpanded((e) => !e)} aria-label={expanded ? 'Collapse chatbox' : 'Expand chatbox'} aria-expanded={expanded}>
@@ -137,8 +152,9 @@ export function BragChatbox({ dayNumber, dateStr, summary, overallStreak, user }
               messages.map((m) => (
                 <div key={m.id} className={`chat-msg ${m.isBrag ? 'brag' : ''}`}>
                   <div className="chat-msg-head">
-                    <span className="chat-author" style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-                      <span>{m.isBrag ? '🏆 ' : ''}{m.displayName}</span>
+                    <span className="chat-author" style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                      {m.isBrag && <TrophyIcon size={13} style={{ color: '#f5b731', flexShrink: 0 }} />}
+                      <span>{m.displayName}</span>
                       {m.isGuest && <span className="guest-badge">Guest</span>}
                     </span>
                     <span className="chat-time">
@@ -185,4 +201,4 @@ export function BragChatbox({ dayNumber, dateStr, summary, overallStreak, user }
       )}
     </section>
   );
-}
+});

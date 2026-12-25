@@ -1,5 +1,7 @@
 import React, { useState, useEffect } from 'react';
-import { MessageSquareQuote, RefreshCw, CheckCircle2, XCircle, Copy, Check, ArrowRight } from 'lucide-react';
+import { CheckCircle2, XCircle } from 'lucide-react';
+import { QuoteIcon, ResetIcon, CopyIcon, CheckBadgeIcon, type GameMeta } from '../components/Icons';
+import { NextGameButton } from '../components/GameFlow';
 import { api } from '../lib/api';
 import { loadDailyState, saveDailyState, buildGameShareText } from '../lib/storage';
 
@@ -16,9 +18,12 @@ interface Props {
   onComplete?: (res: { status: 'won' | 'lost'; score: number; max: number }, state: QuoteState) => void;
   onNewRound?: () => void;
   onNextGame?: () => void;
+  nextGame?: GameMeta | null;
+  allDone?: boolean;
+  onBragFull?: () => void;
 }
 
-export function QuoteGame({ mode, dateStr, dayNumber = 1, quotes, restoredState, onComplete, onNewRound, onNextGame }: Props) {
+export function QuoteGame({ mode, dateStr, dayNumber = 1, quotes, restoredState, onComplete, onNewRound, onNextGame, nextGame, allDone, onBragFull }: Props) {
   const getInitial = (): QuoteState => {
     if (mode === 'daily') {
       return loadDailyState<QuoteState>(dateStr, 'quote') || (restoredState && restoredState.answers ? restoredState : { index: 0, answers: {}, finished: false });
@@ -92,18 +97,18 @@ export function QuoteGame({ mode, dateStr, dayNumber = 1, quotes, restoredState,
   if (!current && !state.finished) return null;
 
   return (
-    <div className="card game-card">
+    <div className="card game-card" style={{ '--game-accent': '#22c55e', '--game-accent-soft': 'rgba(34, 197, 94, 0.16)' } as React.CSSProperties}>
       <div className="game-header">
         <div>
-          <h2 className="game-title" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <MessageSquareQuote size={22} color="#22c55e" /> Finish the Quote
+          <h2 className="game-title game-title-row">
+            <span className="game-title-icon"><QuoteIcon size={22} accent="#22c55e" /></span> Finish the Quote
           </h2>
           <p className="game-desc">Complete 5 iconic Marvel movie &amp; show quotes to keep your streak alive.</p>
         </div>
         <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
           <span className="streak-pill" style={{ cursor: 'default' }}>Score: {totalCorrect}/{quotes.length}</span>
           {mode === 'unlimited' && (
-            <button className="btn btn-ghost btn-sm" type="button" onClick={onNewRound}><RefreshCw size={14} /> New Quotes</button>
+            <button className="btn btn-ghost btn-sm" type="button" onClick={onNewRound}><ResetIcon size={14} /> New Quotes</button>
           )}
         </div>
       </div>
@@ -140,19 +145,15 @@ export function QuoteGame({ mode, dateStr, dayNumber = 1, quotes, restoredState,
             {mode === 'daily' && (
               <>
                 <button className="btn btn-ghost btn-sm" type="button" onClick={copyShare}>
-                  {copied ? <Check size={14} color="#4ade80" /> : <Copy size={14} />}
+                  {copied ? <CheckBadgeIcon size={14} style={{ color: '#4ade80' }} /> : <CopyIcon size={14} />}
                   {copied ? 'Copied Grid!' : 'Share Grid'}
                 </button>
-                {onNextGame && (
-                  <button className="btn btn-gold btn-sm" type="button" onClick={onNextGame}>
-                    Next Game <ArrowRight size={14} />
-                  </button>
-                )}
+                <NextGameButton nextGame={nextGame} onClick={onNextGame} allDone={allDone} onBragFull={onBragFull} />
               </>
             )}
             {mode === 'unlimited' && (
               <button className="btn btn-gold btn-sm" type="button" onClick={onNewRound}>
-                <RefreshCw size={14} /> Next 5 Quotes
+                <ResetIcon size={14} /> Next 5 Quotes
               </button>
             )}
           </div>

@@ -1,5 +1,7 @@
 import React, { useState, useEffect } from 'react';
-import { Clock, ArrowUp, ArrowDown, Lock, RefreshCw, Check, Copy, ArrowRight } from 'lucide-react';
+import { ArrowUp, ArrowDown } from 'lucide-react';
+import { TimelineIcon, LockIcon, ResetIcon, CheckBadgeIcon, CopyIcon, type GameMeta } from '../components/Icons';
+import { NextGameButton } from '../components/GameFlow';
 import { api } from '../lib/api';
 import { loadDailyState, saveDailyState, buildGameShareText } from '../lib/storage';
 
@@ -23,9 +25,12 @@ interface Props {
   onComplete?: (res: { status: 'won' | 'lost'; attempts: number; locked: number }, state: TimelineState) => void;
   onNewRound?: () => void;
   onNextGame?: () => void;
+  nextGame?: GameMeta | null;
+  allDone?: boolean;
+  onBragFull?: () => void;
 }
 
-export function TimelineGame({ mode, dateStr, dayNumber = 1, initialData, restoredState, onComplete, onNewRound, onNextGame }: Props) {
+export function TimelineGame({ mode, dateStr, dayNumber = 1, initialData, restoredState, onComplete, onNewRound, onNextGame, nextGame, allDone, onBragFull }: Props) {
   const maxAttempts = initialData.maxAttempts || 4;
   const orderMode = initialData.orderMode === 'release' ? 'release' : 'chronological';
 
@@ -129,11 +134,11 @@ export function TimelineGame({ mode, dateStr, dayNumber = 1, initialData, restor
   };
 
   return (
-    <div className="card game-card">
+    <div className="card game-card" style={{ '--game-accent': '#fb923c', '--game-accent-soft': 'rgba(251, 146, 60, 0.16)' } as React.CSSProperties}>
       <div className="game-header">
         <div>
-          <h2 className="game-title" style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-            <Clock size={22} color="#3b82f6" /> Sacred Timeline
+          <h2 className="game-title game-title-row" style={{ flexWrap: 'wrap' }}>
+            <span className="game-title-icon"><TimelineIcon size={22} accent="#fb923c" /></span> Sacred Timeline
             <span className={`tier-badge ${orderMode === 'release' ? 'tier-medium' : 'tier-deep'}`} style={{ fontSize: 10 }}>
               {orderMode === 'release' ? 'Release Order' : 'In-Universe Chronology'}
             </span>
@@ -145,7 +150,7 @@ export function TimelineGame({ mode, dateStr, dayNumber = 1, initialData, restor
           </p>
         </div>
         {mode === 'unlimited' && (
-          <button className="btn btn-ghost btn-sm" type="button" onClick={onNewRound}><RefreshCw size={14} /> New Timeline</button>
+          <button className="btn btn-ghost btn-sm" type="button" onClick={onNewRound}><ResetIcon size={14} /> New Timeline</button>
         )}
       </div>
 
@@ -178,7 +183,7 @@ export function TimelineGame({ mode, dateStr, dayNumber = 1, initialData, restor
                     aria-label={`Position ${pos + 1}: ${ev.label}${isLocked ? ' (locked in correct spot)' : isSelected ? ' (selected to swap)' : ''}`}
                     onClick={() => handleTapRow(pos)}
                   >
-                    <span className="timeline-pos">{isLocked ? <Lock size={13} /> : pos + 1}</span>
+                    <span className="timeline-pos">{isLocked ? <LockIcon size={13} /> : pos + 1}</span>
                     <span style={{ flex: 1, fontSize: 14, fontWeight: 600, textAlign: 'left' }}>{ev.label}</span>
                   </button>
                   {!isLocked && (
@@ -201,7 +206,7 @@ export function TimelineGame({ mode, dateStr, dayNumber = 1, initialData, restor
 
           <div style={{ textAlign: 'center' }}>
             <button className="btn btn-primary" type="button" disabled={busy} onClick={checkOrder}>
-              <Check size={15} /> {busy ? 'Checking...' : `Lock & Check Timeline (${state.attempts + 1}/${maxAttempts})`}
+              <CheckBadgeIcon size={15} /> {busy ? 'Checking...' : `Lock & Check Timeline (${state.attempts + 1}/${maxAttempts})`}
             </button>
             {state.attempts > 0 && (
               <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 8 }}>
@@ -231,19 +236,15 @@ export function TimelineGame({ mode, dateStr, dayNumber = 1, initialData, restor
             {mode === 'daily' && (
               <>
                 <button className="btn btn-ghost btn-sm" type="button" onClick={copyShare}>
-                  {copied ? <Check size={14} color="#4ade80" /> : <Copy size={14} />}
+                  {copied ? <CheckBadgeIcon size={14} style={{ color: '#4ade80' }} /> : <CopyIcon size={14} />}
                   {copied ? 'Copied Grid!' : 'Share Grid'}
                 </button>
-                {onNextGame && (
-                  <button className="btn btn-gold btn-sm" type="button" onClick={onNextGame}>
-                    Next Game <ArrowRight size={14} />
-                  </button>
-                )}
+                <NextGameButton nextGame={nextGame} onClick={onNextGame} allDone={allDone} onBragFull={onBragFull} />
               </>
             )}
             {mode === 'unlimited' && (
               <button className="btn btn-gold btn-sm" type="button" onClick={onNewRound}>
-                <RefreshCw size={14} /> Next Random Timeline
+                <ResetIcon size={14} /> Next Random Timeline
               </button>
             )}
           </div>

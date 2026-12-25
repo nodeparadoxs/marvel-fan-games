@@ -466,11 +466,11 @@ async function serveReleasedFrontend(request: Request, path: string): Promise<Re
   if (request.method !== 'GET' && request.method !== 'HEAD') return null;
   let sourcePath: string | null = null;
   let contentType = 'text/html; charset=utf-8';
-  if (path === '/assets/index-CO1RkhuI.js') {
-    sourcePath = '/assets/index-CO1RkhuI.js';
+  if (path === '/assets/index-BPyQPkz8.js') {
+    sourcePath = '/assets/index-BPyQPkz8.js';
     contentType = 'text/javascript; charset=utf-8';
-  } else if (path === '/assets/index-DkyrC8wj.css') {
-    sourcePath = '/assets/index-DkyrC8wj.css';
+  } else if (path === '/assets/index-CNSQjyxQ.css') {
+    sourcePath = '/assets/index-CNSQjyxQ.css';
     contentType = 'text/css; charset=utf-8';
   } else if (!path.startsWith('/assets/') && !path.includes('.')) {
     sourcePath = '/index.html';

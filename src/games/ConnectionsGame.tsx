@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { Grid3X3, Shuffle, RefreshCw, Copy, Check, ArrowRight } from 'lucide-react';
+import { ConnectionsIcon, ShuffleIcon, ResetIcon, CopyIcon, CheckBadgeIcon, type GameMeta } from '../components/Icons';
+import { NextGameButton } from '../components/GameFlow';
 import { api } from '../lib/api';
 import type { ConnGroup } from '../lib/types';
 import { loadDailyState, saveDailyState, buildGameShareText } from '../lib/storage';
@@ -20,9 +21,12 @@ interface Props {
   onComplete?: (res: { status: 'won' | 'lost'; mistakes: number; solved: number }, state: ConnState) => void;
   onNewRound?: () => void;
   onNextGame?: () => void;
+  nextGame?: GameMeta | null;
+  allDone?: boolean;
+  onBragFull?: () => void;
 }
 
-export function ConnectionsGame({ mode, dateStr, dayNumber = 1, initialData, restoredState, onComplete, onNewRound, onNextGame }: Props) {
+export function ConnectionsGame({ mode, dateStr, dayNumber = 1, initialData, restoredState, onComplete, onNewRound, onNextGame, nextGame, allDone, onBragFull }: Props) {
   const maxMistakes = initialData.maxMistakes || 4;
   const getInitial = (): ConnState => {
     if (mode === 'daily') {
@@ -138,11 +142,11 @@ export function ConnectionsGame({ mode, dateStr, dayNumber = 1, initialData, res
   };
 
   return (
-    <div className="card game-card">
+    <div className="card game-card" style={{ '--game-accent': '#22d3ee', '--game-accent-soft': 'rgba(34, 211, 238, 0.16)' } as React.CSSProperties}>
       <div className="game-header">
         <div>
-          <h2 className="game-title" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <Grid3X3 size={22} color="#f5b731" /> Assemble 4×4
+          <h2 className="game-title game-title-row">
+            <span className="game-title-icon"><ConnectionsIcon size={22} accent="#22d3ee" /></span> Assemble 4×4
             <span className="tier-badge tier-medium" style={{ fontSize: 10 }}>Connections</span>
           </h2>
           <p className="game-desc">
@@ -150,7 +154,7 @@ export function ConnectionsGame({ mode, dateStr, dayNumber = 1, initialData, res
           </p>
         </div>
         {mode === 'unlimited' && (
-          <button className="btn btn-ghost btn-sm" type="button" onClick={onNewRound}><RefreshCw size={14} /> New Grid</button>
+          <button className="btn btn-ghost btn-sm" type="button" onClick={onNewRound}><ResetIcon size={14} /> New Grid</button>
         )}
       </div>
 
@@ -200,7 +204,7 @@ export function ConnectionsGame({ mode, dateStr, dayNumber = 1, initialData, res
 
       {state.status === 'playing' && (
         <div style={{ display: 'flex', justifyContent: 'center', gap: 8, marginTop: 12, flexWrap: 'wrap' }}>
-          <button className="btn btn-ghost btn-sm" type="button" onClick={shuffleRemaining}><Shuffle size={14} /> Shuffle</button>
+          <button className="btn btn-ghost btn-sm" type="button" onClick={shuffleRemaining}><ShuffleIcon size={14} /> Shuffle</button>
           <button className="btn btn-ghost btn-sm" type="button" disabled={selected.length === 0} onClick={() => setSelected([])}>Deselect All</button>
           <button className="btn btn-primary btn-sm" type="button" disabled={selected.length !== 4 || busy} onClick={submit}>
             {busy ? 'Checking...' : `Submit (${selected.length}/4)`}
@@ -217,19 +221,15 @@ export function ConnectionsGame({ mode, dateStr, dayNumber = 1, initialData, res
             {mode === 'daily' && (
               <>
                 <button className="btn btn-ghost btn-sm" type="button" onClick={copyShare}>
-                  {copied ? <Check size={14} color="#4ade80" /> : <Copy size={14} />}
+                  {copied ? <CheckBadgeIcon size={14} style={{ color: '#4ade80' }} /> : <CopyIcon size={14} />}
                   {copied ? 'Copied Grid!' : 'Share Grid'}
                 </button>
-                {onNextGame && (
-                  <button className="btn btn-gold btn-sm" type="button" onClick={onNextGame}>
-                    Next Game <ArrowRight size={14} />
-                  </button>
-                )}
+                <NextGameButton nextGame={nextGame} onClick={onNextGame} allDone={allDone} onBragFull={onBragFull} />
               </>
             )}
             {mode === 'unlimited' && (
               <button className="btn btn-gold btn-sm" type="button" onClick={onNewRound}>
-                <RefreshCw size={14} /> Next Random 4×4
+                <ResetIcon size={14} /> Next Random 4×4
               </button>
             )}
           </div>

@@ -1,5 +1,7 @@
 import React, { useState, useEffect } from 'react';
-import { Brain, RefreshCw, CheckCircle2, XCircle, Copy, Check, ArrowRight } from 'lucide-react';
+import { CheckCircle2, XCircle } from 'lucide-react';
+import { TriviaIcon, ResetIcon, CopyIcon, CheckBadgeIcon, type GameMeta } from '../components/Icons';
+import { NextGameButton } from '../components/GameFlow';
 import { api } from '../lib/api';
 import { loadDailyState, saveDailyState, buildGameShareText } from '../lib/storage';
 
@@ -16,11 +18,14 @@ interface Props {
   onComplete?: (res: { status: 'won' | 'lost'; score: number; max: number }, state: TriviaState) => void;
   onNewRound?: () => void;
   onNextGame?: () => void;
+  nextGame?: GameMeta | null;
+  allDone?: boolean;
+  onBragFull?: () => void;
 }
 
 const TIER_LABELS = { easy: 'Easy', medium: 'Medium', hard: 'Hard', deep: 'Deep Knowledge' };
 
-export function TriviaGame({ mode, dateStr, dayNumber = 1, questions, restoredState, onComplete, onNewRound, onNextGame }: Props) {
+export function TriviaGame({ mode, dateStr, dayNumber = 1, questions, restoredState, onComplete, onNewRound, onNextGame, nextGame, allDone, onBragFull }: Props) {
   const getInitial = (): TriviaState => {
     if (mode === 'daily') {
       return loadDailyState<TriviaState>(dateStr, 'trivia') || (restoredState && restoredState.answers ? restoredState : { index: 0, answers: {}, finished: false });
@@ -92,18 +97,18 @@ export function TriviaGame({ mode, dateStr, dayNumber = 1, questions, restoredSt
   if (!current && !state.finished) return null;
 
   return (
-    <div className="card game-card">
+    <div className="card game-card" style={{ '--game-accent': '#a855f7', '--game-accent-soft': 'rgba(168, 85, 247, 0.16)' } as React.CSSProperties}>
       <div className="game-header">
         <div>
-          <h2 className="game-title" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <Brain size={22} color="#a855f7" /> MCU Trivia
+          <h2 className="game-title game-title-row">
+            <span className="game-title-icon"><TriviaIcon size={22} accent="#a855f7" /></span> MCU Trivia
           </h2>
           <p className="game-desc">10 questions daily: <strong>3 Easy</strong>, <strong>3 Medium</strong>, <strong>3 Hard</strong>, <strong>1 Deep Knowledge</strong>.</p>
         </div>
         <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
           <span className="streak-pill" style={{ cursor: 'default' }}>Score: {totalCorrect}/{questions.length}</span>
           {mode === 'unlimited' && (
-            <button className="btn btn-ghost btn-sm" type="button" onClick={onNewRound}><RefreshCw size={14} /> New Set</button>
+            <button className="btn btn-ghost btn-sm" type="button" onClick={onNewRound}><ResetIcon size={14} /> New Set</button>
           )}
         </div>
       </div>
@@ -146,19 +151,15 @@ export function TriviaGame({ mode, dateStr, dayNumber = 1, questions, restoredSt
             {mode === 'daily' && (
               <>
                 <button className="btn btn-ghost btn-sm" type="button" onClick={copyShare}>
-                  {copied ? <Check size={14} color="#4ade80" /> : <Copy size={14} />}
+                  {copied ? <CheckBadgeIcon size={14} style={{ color: '#4ade80' }} /> : <CopyIcon size={14} />}
                   {copied ? 'Copied Grid!' : 'Share Grid'}
                 </button>
-                {onNextGame && (
-                  <button className="btn btn-gold btn-sm" type="button" onClick={onNextGame}>
-                    Next Game <ArrowRight size={14} />
-                  </button>
-                )}
+                <NextGameButton nextGame={nextGame} onClick={onNextGame} allDone={allDone} onBragFull={onBragFull} />
               </>
             )}
             {mode === 'unlimited' && (
               <button className="btn btn-gold btn-sm" type="button" onClick={onNewRound}>
-                <RefreshCw size={14} /> Play Another 10
+                <ResetIcon size={14} /> Play Another 10
               </button>
             )}
           </div>

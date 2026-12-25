@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { Film, Lock, Unlock, RefreshCw, Sparkles, Copy, Check, ArrowRight } from 'lucide-react';
+import { FrameIcon, LockIcon, UnlockIcon, ResetIcon, SparklesIcon, CopyIcon, CheckBadgeIcon, type GameMeta } from '../components/Icons';
+import { NextGameButton } from '../components/GameFlow';
 import { AutocompleteInput, type AcOption } from '../components/AutocompleteInput';
 import { api } from '../lib/api';
 import type { CatalogMovie, MovieFeedback } from '../lib/types';
@@ -26,9 +27,12 @@ interface Props {
   onComplete?: (res: { status: 'won' | 'lost'; guesses: number; max: number }, state: FrameState) => void;
   onNewRound?: () => void;
   onNextGame?: () => void;
+  nextGame?: GameMeta | null;
+  allDone?: boolean;
+  onBragFull?: () => void;
 }
 
-export function FrameGame({ mode, dateStr, dayNumber = 1, movies, initialData, restoredState, onComplete, onNewRound, onNextGame }: Props) {
+export function FrameGame({ mode, dateStr, dayNumber = 1, movies, initialData, restoredState, onComplete, onNewRound, onNextGame, nextGame, allDone, onBragFull }: Props) {
   const maxGuesses = initialData.maxGuesses || 7;
   const bonusAfter = initialData.bonusAfterWrong || 5;
 
@@ -124,11 +128,11 @@ export function FrameGame({ mode, dateStr, dayNumber = 1, movies, initialData, r
   const currentUrl = activeFrame === 2 && state.frame2Url ? state.frame2Url : initialData.frame1Url;
 
   return (
-    <div className="card game-card">
+    <div className="card game-card" style={{ '--game-accent': '#e62429', '--game-accent-soft': 'rgba(230, 36, 41, 0.16)' } as React.CSSProperties}>
       <div className="game-header">
         <div>
-          <h2 className="game-title" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <Film size={22} color="#e62429" /> Frame Guess
+          <h2 className="game-title game-title-row">
+            <span className="game-title-icon"><FrameIcon size={22} accent="#e62429" /></span> Frame Guess
             <span className="tier-badge tier-hard" style={{ fontSize: 10 }}>Main Game</span>
           </h2>
           <p className="game-desc">
@@ -137,7 +141,7 @@ export function FrameGame({ mode, dateStr, dayNumber = 1, movies, initialData, r
         </div>
         {mode === 'unlimited' && (
           <button className="btn btn-ghost btn-sm" type="button" onClick={onNewRound}>
-            <RefreshCw size={14} /> New Frame
+            <ResetIcon size={14} /> New Frame
           </button>
         )}
       </div>
@@ -157,14 +161,14 @@ export function FrameGame({ mode, dateStr, dayNumber = 1, movies, initialData, r
           onClick={() => { setActiveFrame(2); setImgErr(false); }}
         >
           {hasFrame2
-            ? <><Unlock size={12} style={{ verticalAlign: -1, marginRight: 4 }} />Frame 2</>
-            : <><Lock size={12} style={{ verticalAlign: -1, marginRight: 4 }} />Frame 2 ({wrongLeftForFrame2} wrong guess{wrongLeftForFrame2 === 1 ? '' : 'es'} until unlock)</>}
+            ? <><UnlockIcon size={13} style={{ verticalAlign: -2, marginRight: 4 }} />Frame 2</>
+            : <><LockIcon size={13} style={{ verticalAlign: -2, marginRight: 4 }} />Frame 2 ({wrongLeftForFrame2} wrong guess{wrongLeftForFrame2 === 1 ? '' : 'es'} until unlock)</>}
         </button>
       </div>
 
       {unlockedToast && state.status === 'playing' && (
         <div style={{ maxWidth: 640, margin: '0 auto 10px', padding: '8px 12px', borderRadius: 10, background: 'var(--gold-soft)', border: '1px solid rgba(245,183,49,0.45)', color: 'var(--gold)', fontSize: 12, fontWeight: 700, textAlign: 'center' }}>
-          <Sparkles size={13} style={{ verticalAlign: -2, marginRight: 5 }} /> Bonus Frame 2 unlocked from the same title!
+          <SparklesIcon size={14} style={{ verticalAlign: -2, marginRight: 5 }} /> Bonus Frame 2 unlocked from the same title!
         </div>
       )}
 
@@ -256,19 +260,15 @@ export function FrameGame({ mode, dateStr, dayNumber = 1, movies, initialData, r
             {mode === 'daily' && (
               <>
                 <button className="btn btn-ghost btn-sm" type="button" onClick={copyShare}>
-                  {copied ? <Check size={14} color="#4ade80" /> : <Copy size={14} />}
+                  {copied ? <CheckBadgeIcon size={14} style={{ color: '#4ade80' }} /> : <CopyIcon size={14} />}
                   {copied ? 'Copied Grid!' : 'Share Grid'}
                 </button>
-                {onNextGame && (
-                  <button className="btn btn-gold btn-sm" type="button" onClick={onNextGame}>
-                    Next Game <ArrowRight size={14} />
-                  </button>
-                )}
+                <NextGameButton nextGame={nextGame} onClick={onNextGame} allDone={allDone} onBragFull={onBragFull} />
               </>
             )}
             {mode === 'unlimited' && (
               <button className="btn btn-gold btn-sm" type="button" onClick={onNewRound}>
-                <RefreshCw size={14} /> Next Random Frame
+                <ResetIcon size={14} /> Next Random Frame
               </button>
             )}
           </div>

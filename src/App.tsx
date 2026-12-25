@@ -1,17 +1,31 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useRef, useMemo } from 'react';
 import {
-  Film, Eye, ZoomIn, Brain, MessageSquareQuote, Grid3X3, Clock,
-  Flame, Infinity as InfinityIcon, Calendar, LogOut, UserPlus, HelpCircle
-} from 'lucide-react';
+  BrandMarkIcon,
+  CalendarIcon,
+  InfinityNavIcon,
+  StreakFlameIcon,
+  HelpIcon,
+  UserPlusIcon,
+  LogOutIcon,
+  GAME_META,
+  GAME_META_MAP,
+  type GameMeta,
+} from './components/Icons';
+import {
+  GameStepper,
+  PrevNextBar,
+  GauntletCompleteBanner,
+  type GameBadgeState,
+} from './components/GameFlow';
 import { api } from './lib/api';
 import {
   getLocalToday, loadStreaks, saveStreaks, recordLocalStreak, recordGuessDist,
-  loadDailySummary, saveDailySummary, normalizeStreak,
+  loadDailySummary, saveDailySummary, loadDailyState, normalizeStreak,
 } from './lib/storage';
 import type {
   GameKey, CatalogMovie, CatalogCharacter, DailyPayload, PublicUser, StreakEntry, DailyResultsSummary,
 } from './lib/types';
-import { BragChatbox } from './components/BragChatbox';
+import { BragChatbox, type BragChatboxHandle } from './components/BragChatbox';
 import { AuthModal } from './components/AuthModal';
 import { StreaksModal } from './components/StreaksModal';
 import { FrameGame } from './games/FrameGame';
@@ -21,16 +35,6 @@ import { QuoteGame } from './games/QuoteGame';
 import { ConnectionsGame } from './games/ConnectionsGame';
 import { TimelineGame } from './games/TimelineGame';
 import { AdminPage } from './pages/AdminPage';
-
-const GAMES: Array<{ key: GameKey; label: string; Icon: React.ComponentType<any> }> = [
-  { key: 'frame', label: 'Frame Guess', Icon: Film },
-  { key: 'blur', label: 'Blurry Hero', Icon: Eye },
-  { key: 'zoom', label: 'Zoomed Hero', Icon: ZoomIn },
-  { key: 'trivia', label: 'Trivia (10)', Icon: Brain },
-  { key: 'quote', label: 'Quotes (5)', Icon: MessageSquareQuote },
-  { key: 'connections', label: 'Assemble 4×4', Icon: Grid3X3 },
-  { key: 'timeline', label: 'Timeline', Icon: Clock },
-];
 
 type Route = 'daily' | 'unlimited' | 'admin';
 
@@ -55,6 +59,7 @@ function formatCountdownToMidnight(): string {
 export default function App() {
   const [route, setRoute] = useState<Route>(initialRoute);
   const [activeGame, setActiveGame] = useState<GameKey>('frame');
+  const [transitionDir, setTransitionDir] = useState<'next' | 'prev'>('next');
   const [dateStr, setDateStr] = useState(getLocalToday);
   const [countdown, setCountdown] = useState(formatCountdownToMidnight);
   const [movies, setMovies] = useState<CatalogMovie[]>([]);
@@ -68,6 +73,9 @@ export default function App() {
   const [summary, setSummary] = useState<DailyResultsSummary>(() => loadDailySummary(getLocalToday()));
   const [showAuth, setShowAuth] = useState(false);
   const [showStreaks, setShowStreaks] = useState(false);
+
+  const stageAnchorRef = useRef<HTMLDivElement>(null);
+  const chatboxRef = useRef<BragChatboxHandle>(null);
 
   const navigate = (r: Route) => {
     setRoute(r);
@@ -193,6 +201,64 @@ export default function App() {
     if (route === 'unlimited') loadUnlimited(activeGame);
   }, [route, activeGame, loadUnlimited]);
 
+  const selectGame = useCallback((target: GameKey, shouldScroll = false) => {
+    const curIdx = GAME_META.findIndex((g) => g.key === activeGame);
+    const nextIdx = GAME_META.findIndex((g) => g.key === target);
+    if (nextIdx !== curIdx) {
+      setTransitionDir(nextIdx > curIdx ? 'next' : 'prev');
+    }
+    setActiveGame(target);
+    if (shouldScroll) {
+      requestAnimationFrame(() => {
+        stageAnchorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
+    }
+  }, [activeGame]);
+
+  const completedCount = GAME_META.filter((g) => Boolean(summary[g.key])).length;
+  const allDone = route === 'daily' && completedCount === GAME_META.length;
+
+  /** Prefer the next unplayed game in Daily mode; fall back to cycling sequentially */
+  const getNextGameMeta = useCallback((current: GameKey): GameMeta => {
+    const curIdx = GAME_META.findIndex((g) => g.key === current);
+    if (route === 'daily') {
+      for (let offset = 1; offset < GAME_META.length; offset++) {
+        const candidate = GAME_META[(curIdx + offset) % GAME_META.length];
+        if (!summary[candidate.key]) return candidate;
+      }
+    }
+    return GAME_META[(curIdx + 1) % GAME_META.length];
+  }, [route, summary]);
+
+  const goNextGame = useCallback((current: GameKey) => {
+    const next = getNextGameMeta(current);
+    selectGame(next.key, true);
+  }, [getNextGameMeta, selectGame]);
+
+  const handleBragFull = useCallback(() => {
+    chatboxRef.current?.triggerBrag();
+  }, []);
+
+  const inProgressKeys = useMemo(() => {
+    const set = new Set<GameKey>();
+    if (route !== 'daily') return set;
+    for (const { key } of GAME_META) {
+      if (summary[key]) continue;
+      const st = loadDailyState<any>(dateStr, key) || daily?.progress?.[key]?.state;
+      if (!st) continue;
+      if (key === 'frame' || key === 'blur' || key === 'zoom') {
+        if (Array.isArray(st.guesses) && st.guesses.length > 0) set.add(key);
+      } else if (key === 'trivia' || key === 'quote') {
+        if (st.answers && Object.keys(st.answers).length > 0) set.add(key);
+      } else if (key === 'connections') {
+        if ((Array.isArray(st.solved) && st.solved.length > 0) || (st.mistakes || 0) > 0) set.add(key);
+      } else if (key === 'timeline') {
+        if ((st.attempts || 0) > 0) set.add(key);
+      }
+    }
+    return set;
+  }, [route, summary, dateStr, daily, activeGame]);
+
   const finishDailyGame = async (key: GameKey, res: any, stateObj: any, status: 'won' | 'lost', score: number, maxScore: number) => {
     const nextSummary = saveDailySummary(dateStr, { [key]: res });
     setSummary(nextSummary);
@@ -229,13 +295,6 @@ export default function App() {
     }
   };
 
-  const goNextGame = (current: GameKey) => {
-    const idx = GAMES.findIndex((g) => g.key === current);
-    const next = GAMES[(idx + 1) % GAMES.length];
-    setActiveGame(next.key);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  };
-
   const logout = async () => {
     await api('/api/auth/logout', { method: 'POST' }).catch(() => {});
     setUser(null);
@@ -243,30 +302,32 @@ export default function App() {
 
   const overallStreak = streaks.overall?.current || 0;
 
-  const badgeForGame = (k: GameKey): { text: string; cls: string } => {
+  const badgeForGame = (k: GameKey): GameBadgeState => {
     const s = summary[k];
-    if (!s) return { text: route === 'daily' ? 'Play' : 'Endless', cls: '' };
+    if (!s) return { text: route === 'daily' ? 'Play' : 'Endless', status: 'unplayed' };
     if (k === 'blur') {
       const r = s as { status: 'won' | 'lost'; guesses: number; max: number };
-      return { text: r.status === 'won' ? `${r.guesses} ${r.guesses === 1 ? 'try' : 'tries'}` : 'Gave up', cls: r.status };
+      return { text: r.status === 'won' ? `${r.guesses} ${r.guesses === 1 ? 'try' : 'tries'}` : 'Reveal', status: r.status };
     }
     if (k === 'frame' || k === 'zoom') {
       const r = s as { status: 'won' | 'lost'; guesses: number; max: number };
-      return { text: r.status === 'won' ? `${r.guesses}/${r.max}` : `X/${r.max}`, cls: r.status };
+      return { text: r.status === 'won' ? `${r.guesses}/${r.max}` : `X/${r.max}`, status: r.status };
     }
     if (k === 'trivia' || k === 'quote') {
       const r = s as { status: 'won' | 'lost'; score: number; max: number };
-      return { text: `${r.score}/${r.max}`, cls: r.status };
+      return { text: `${r.score}/${r.max}`, status: r.status };
     }
     if (k === 'connections') {
       const r = s as { status: 'won' | 'lost'; mistakes: number; solved: number };
-      return { text: r.status === 'won' ? `✓ ${r.mistakes}m` : `${r.solved}/4`, cls: r.status };
+      return { text: r.status === 'won' ? `✓ ${r.mistakes}m` : `${r.solved}/4`, status: r.status };
     }
     const r = s as { status: 'won' | 'lost'; attempts: number; locked: number };
-    return { text: r.status === 'won' ? `${r.attempts}/4` : `${r.locked}/5`, cls: r.status };
+    return { text: r.status === 'won' ? `${r.attempts}/4` : `${r.locked}/5`, status: r.status };
   };
 
   const restored = (k: GameKey) => daily?.progress?.[k]?.state || null;
+  const activeMeta = GAME_META_MAP[activeGame];
+  const nextMeta = getNextGameMeta(activeGame);
 
   return (
     <>
@@ -278,7 +339,9 @@ export default function App() {
             onClick={() => navigate('daily')}
             style={{ background: 'none', border: 'none', color: 'inherit', padding: 0, cursor: 'pointer', textAlign: 'left' }}
           >
-            <div className="brand-mark">A</div>
+            <div className="brand-mark">
+              <BrandMarkIcon size={24} />
+            </div>
             <div className="brand-text">
               <div className="brand-title">Assemble <span>Daily</span></div>
               <div className="brand-sub">Marvel Fan Games Arcade</div>
@@ -287,27 +350,27 @@ export default function App() {
 
           <nav className="nav-tabs" aria-label="Main navigation">
             <button type="button" className={`nav-tab ${route === 'daily' ? 'active' : ''}`} onClick={() => navigate('daily')}>
-              <Calendar size={14} /> Daily
+              <CalendarIcon size={14} /> Daily
             </button>
             <button type="button" className={`nav-tab ${route === 'unlimited' ? 'active' : ''}`} onClick={() => navigate('unlimited')}>
-              <InfinityIcon size={14} /> Unlimited
+              <InfinityNavIcon size={15} /> Unlimited
             </button>
           </nav>
 
           <div className="header-actions">
             <button type="button" className="streak-pill" onClick={() => setShowStreaks(true)} title="Stats, streaks & how to play" aria-label={`Overall streak ${overallStreak}. Open stats and guide`}>
-              <Flame size={14} /> {overallStreak}
+              <StreakFlameIcon size={14} /> {overallStreak}
             </button>
-            <button type="button" className="btn btn-ghost btn-sm" onClick={() => setShowStreaks(true)} aria-label="How to play and stats">
-              <HelpCircle size={14} />
+            <button type="button" className="btn btn-ghost btn-sm icon-btn" onClick={() => setShowStreaks(true)} aria-label="How to play and stats">
+              <HelpIcon size={15} />
             </button>
             {user ? (
               <button type="button" className="btn btn-ghost btn-sm" onClick={logout} title="Sign out">
-                {user.username} <LogOut size={13} />
+                {user.username} <LogOutIcon size={13} />
               </button>
             ) : (
               <button type="button" className="btn btn-primary btn-sm" onClick={() => setShowAuth(true)}>
-                <UserPlus size={14} /> Sign Up
+                <UserPlusIcon size={14} /> Sign Up
               </button>
             )}
           </div>
@@ -320,6 +383,7 @@ export default function App() {
         <main className="container">
           {/* TOP BRAG CHATBOX */}
           <BragChatbox
+            ref={chatboxRef}
             dayNumber={daily?.dayNumber || 1}
             dateStr={dateStr}
             summary={summary}
@@ -337,165 +401,204 @@ export default function App() {
               ) : (
                 <>
                   Unlimited Arcade
-                  <span className="day-badge" style={{ background: 'var(--blue-soft)', color: '#93c5fd', borderColor: 'rgba(59,130,246,0.4)' }}>Practice Mode</span>
+                  <span className="day-badge badge-unlimited">Practice Mode</span>
                 </>
               )}
             </h1>
-            <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+            <div className="day-meta">
               {route === 'daily'
                 ? <>Next reset in <strong style={{ color: 'var(--gold)' }}>{countdown}</strong> • 7 daily games</>
                 : <>Endless random rounds across all 7 games • No streak impact</>}
             </div>
           </div>
 
-          <div className="game-strip" role="tablist">
-            {GAMES.map(({ key, label, Icon }) => {
-              const badge = badgeForGame(key);
-              return (
-                <button
-                  key={key}
-                  type="button"
-                  role="tab"
-                  aria-selected={activeGame === key}
-                  className={`game-pill ${activeGame === key ? 'active' : ''}`}
-                  onClick={() => setActiveGame(key)}
-                >
-                  <Icon size={18} />
-                  <span className="game-pill-label">{label}</span>
-                  {route === 'daily' && (
-                    <span className={`game-pill-status ${badge.cls}`}>{badge.text}</span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
+          {allDone && (
+            <GauntletCompleteBanner
+              dayNumber={daily?.dayNumber || 1}
+              summary={summary}
+              overallStreak={overallStreak}
+              onBragFull={handleBragFull}
+            />
+          )}
+
+          {/* GAUNTLET PROGRESS RAIL */}
+          <div ref={stageAnchorRef} className="stage-anchor" />
+          <GameStepper
+            route={route}
+            activeGame={activeGame}
+            completedCount={completedCount}
+            inProgressKeys={inProgressKeys}
+            badgeForGame={badgeForGame}
+            onSelect={(k) => selectGame(k, false)}
+          />
 
           {loadErr && (
-            <div role="alert" style={{ marginBottom: 14, padding: '10px 14px', borderRadius: 10, background: 'var(--red-soft)', border: '1px solid rgba(230,36,41,0.45)', color: '#ff8a8e', fontSize: 13 }}>
+            <div role="alert" className="alert-banner">
               {loadErr}
             </div>
           )}
 
           {loading ? (
-            <div className="card game-card" style={{ textAlign: 'center', color: 'var(--text-muted)', padding: 48 }}>
-              Assembling today&apos;s challenges...
-            </div>
-          ) : route === 'daily' && daily ? (
-            <>
-              {activeGame === 'frame' && daily.frame && (
-                <FrameGame
-                  mode="daily"
-                  dateStr={dateStr}
-                  dayNumber={daily.dayNumber}
-                  movies={movies}
-                  initialData={daily.frame}
-                  restoredState={restored('frame')}
-                  onComplete={(r, st) => finishDailyGame('frame', r, st, r.status, r.status === 'won' ? r.guesses : 0, r.max)}
-                  onNextGame={() => goNextGame('frame')}
-                />
-              )}
-              {activeGame === 'blur' && daily.blur && (
-                <HeroRevealGame
-                  variant="blur"
-                  mode="daily"
-                  dateStr={dateStr}
-                  dayNumber={daily.dayNumber}
-                  characters={characters}
-                  initialData={daily.blur}
-                  restoredState={restored('blur')}
-                  onComplete={(r, st) => finishDailyGame('blur', r, st, r.status, r.status === 'won' ? r.guesses : 0, r.max)}
-                  onNextGame={() => goNextGame('blur')}
-                />
-              )}
-              {activeGame === 'zoom' && daily.zoom && (
-                <HeroRevealGame
-                  variant="zoom"
-                  mode="daily"
-                  dateStr={dateStr}
-                  dayNumber={daily.dayNumber}
-                  characters={characters}
-                  initialData={daily.zoom}
-                  restoredState={restored('zoom')}
-                  onComplete={(r, st) => finishDailyGame('zoom', r, st, r.status, r.status === 'won' ? r.guesses : 0, r.max)}
-                  onNextGame={() => goNextGame('zoom')}
-                />
-              )}
-              {activeGame === 'trivia' && (
-                <TriviaGame
-                  mode="daily"
-                  dateStr={dateStr}
-                  dayNumber={daily.dayNumber}
-                  questions={daily.trivia}
-                  restoredState={restored('trivia')}
-                  onComplete={(r, st) => finishDailyGame('trivia', r, st, r.status, r.score, r.max)}
-                  onNextGame={() => goNextGame('trivia')}
-                />
-              )}
-              {activeGame === 'quote' && (
-                <QuoteGame
-                  mode="daily"
-                  dateStr={dateStr}
-                  dayNumber={daily.dayNumber}
-                  quotes={daily.quotes}
-                  restoredState={restored('quote')}
-                  onComplete={(r, st) => finishDailyGame('quote', r, st, r.status, r.score, r.max)}
-                  onNextGame={() => goNextGame('quote')}
-                />
-              )}
-              {activeGame === 'connections' && daily.connections && (
-                <ConnectionsGame
-                  mode="daily"
-                  dateStr={dateStr}
-                  dayNumber={daily.dayNumber}
-                  initialData={daily.connections}
-                  restoredState={restored('connections')}
-                  onComplete={(r, st) => finishDailyGame('connections', r, st, r.status, r.solved, 4)}
-                  onNextGame={() => goNextGame('connections')}
-                />
-              )}
-              {activeGame === 'timeline' && daily.timeline && (
-                <TimelineGame
-                  mode="daily"
-                  dateStr={dateStr}
-                  dayNumber={daily.dayNumber}
-                  initialData={daily.timeline}
-                  restoredState={restored('timeline')}
-                  onComplete={(r, st) => finishDailyGame('timeline', r, st, r.status, r.locked, 5)}
-                  onNextGame={() => goNextGame('timeline')}
-                />
-              )}
-            </>
-          ) : route === 'unlimited' ? (
-            !unlimitedData || unlimitedData.game !== activeGame ? (
-              <div className="card game-card" style={{ textAlign: 'center', color: 'var(--text-muted)', padding: 48 }}>
-                Loading random {GAMES.find((g) => g.key === activeGame)?.label}...
+            <div className="card game-card loading-card" style={{ '--game-accent': activeMeta.accent, '--game-accent-soft': activeMeta.accentSoft } as React.CSSProperties}>
+              <div className="loading-orb">
+                <activeMeta.Icon size={28} accent={activeMeta.accent} />
               </div>
-            ) : (
-              <>
-                {activeGame === 'frame' && (
-                  <FrameGame mode="unlimited" dateStr={dateStr} movies={movies} initialData={unlimitedData} onNewRound={() => loadUnlimited('frame', unlimitedData.puzzleId)} />
-                )}
-                {activeGame === 'blur' && (
-                  <HeroRevealGame variant="blur" mode="unlimited" dateStr={dateStr} characters={characters} initialData={unlimitedData} onNewRound={() => loadUnlimited('blur', unlimitedData.puzzleId)} />
-                )}
-                {activeGame === 'zoom' && (
-                  <HeroRevealGame variant="zoom" mode="unlimited" dateStr={dateStr} characters={characters} initialData={unlimitedData} onNewRound={() => loadUnlimited('zoom', unlimitedData.puzzleId)} />
-                )}
-                {activeGame === 'trivia' && (
-                  <TriviaGame mode="unlimited" dateStr={dateStr} questions={unlimitedData.questions || []} onNewRound={() => loadUnlimited('trivia')} />
-                )}
-                {activeGame === 'quote' && (
-                  <QuoteGame mode="unlimited" dateStr={dateStr} quotes={unlimitedData.quotes || []} onNewRound={() => loadUnlimited('quote')} />
-                )}
-                {activeGame === 'connections' && (
-                  <ConnectionsGame mode="unlimited" dateStr={dateStr} initialData={unlimitedData} onNewRound={() => loadUnlimited('connections', unlimitedData.puzzleId)} />
-                )}
-                {activeGame === 'timeline' && (
-                  <TimelineGame mode="unlimited" dateStr={dateStr} initialData={unlimitedData} onNewRound={() => loadUnlimited('timeline', unlimitedData.puzzleId)} />
-                )}
-              </>
-            )
-          ) : null}
+              <div>Assembling today&apos;s challenges...</div>
+            </div>
+          ) : (
+            <div
+              key={`${route}-${activeGame}`}
+              className={`game-stage slide-${transitionDir}`}
+            >
+              {route === 'daily' && daily ? (
+                <>
+                  {activeGame === 'frame' && daily.frame && (
+                    <FrameGame
+                      mode="daily"
+                      dateStr={dateStr}
+                      dayNumber={daily.dayNumber}
+                      movies={movies}
+                      initialData={daily.frame}
+                      restoredState={restored('frame')}
+                      onComplete={(r, st) => finishDailyGame('frame', r, st, r.status, r.status === 'won' ? r.guesses : 0, r.max)}
+                      onNextGame={() => goNextGame('frame')}
+                      nextGame={nextMeta}
+                      allDone={allDone}
+                      onBragFull={handleBragFull}
+                    />
+                  )}
+                  {activeGame === 'blur' && daily.blur && (
+                    <HeroRevealGame
+                      variant="blur"
+                      mode="daily"
+                      dateStr={dateStr}
+                      dayNumber={daily.dayNumber}
+                      characters={characters}
+                      initialData={daily.blur}
+                      restoredState={restored('blur')}
+                      onComplete={(r, st) => finishDailyGame('blur', r, st, r.status, r.status === 'won' ? r.guesses : 0, r.max)}
+                      onNextGame={() => goNextGame('blur')}
+                      nextGame={nextMeta}
+                      allDone={allDone}
+                      onBragFull={handleBragFull}
+                    />
+                  )}
+                  {activeGame === 'zoom' && daily.zoom && (
+                    <HeroRevealGame
+                      variant="zoom"
+                      mode="daily"
+                      dateStr={dateStr}
+                      dayNumber={daily.dayNumber}
+                      characters={characters}
+                      initialData={daily.zoom}
+                      restoredState={restored('zoom')}
+                      onComplete={(r, st) => finishDailyGame('zoom', r, st, r.status, r.status === 'won' ? r.guesses : 0, r.max)}
+                      onNextGame={() => goNextGame('zoom')}
+                      nextGame={nextMeta}
+                      allDone={allDone}
+                      onBragFull={handleBragFull}
+                    />
+                  )}
+                  {activeGame === 'trivia' && (
+                    <TriviaGame
+                      mode="daily"
+                      dateStr={dateStr}
+                      dayNumber={daily.dayNumber}
+                      questions={daily.trivia}
+                      restoredState={restored('trivia')}
+                      onComplete={(r, st) => finishDailyGame('trivia', r, st, r.status, r.score, r.max)}
+                      onNextGame={() => goNextGame('trivia')}
+                      nextGame={nextMeta}
+                      allDone={allDone}
+                      onBragFull={handleBragFull}
+                    />
+                  )}
+                  {activeGame === 'quote' && (
+                    <QuoteGame
+                      mode="daily"
+                      dateStr={dateStr}
+                      dayNumber={daily.dayNumber}
+                      quotes={daily.quotes}
+                      restoredState={restored('quote')}
+                      onComplete={(r, st) => finishDailyGame('quote', r, st, r.status, r.score, r.max)}
+                      onNextGame={() => goNextGame('quote')}
+                      nextGame={nextMeta}
+                      allDone={allDone}
+                      onBragFull={handleBragFull}
+                    />
+                  )}
+                  {activeGame === 'connections' && daily.connections && (
+                    <ConnectionsGame
+                      mode="daily"
+                      dateStr={dateStr}
+                      dayNumber={daily.dayNumber}
+                      initialData={daily.connections}
+                      restoredState={restored('connections')}
+                      onComplete={(r, st) => finishDailyGame('connections', r, st, r.status, r.solved, 4)}
+                      onNextGame={() => goNextGame('connections')}
+                      nextGame={nextMeta}
+                      allDone={allDone}
+                      onBragFull={handleBragFull}
+                    />
+                  )}
+                  {activeGame === 'timeline' && daily.timeline && (
+                    <TimelineGame
+                      mode="daily"
+                      dateStr={dateStr}
+                      dayNumber={daily.dayNumber}
+                      initialData={daily.timeline}
+                      restoredState={restored('timeline')}
+                      onComplete={(r, st) => finishDailyGame('timeline', r, st, r.status, r.locked, 5)}
+                      onNextGame={() => goNextGame('timeline')}
+                      nextGame={nextMeta}
+                      allDone={allDone}
+                      onBragFull={handleBragFull}
+                    />
+                  )}
+                </>
+              ) : route === 'unlimited' ? (
+                !unlimitedData || unlimitedData.game !== activeGame ? (
+                  <div className="card game-card loading-card" style={{ '--game-accent': activeMeta.accent, '--game-accent-soft': activeMeta.accentSoft } as React.CSSProperties}>
+                    <div className="loading-orb">
+                      <activeMeta.Icon size={28} accent={activeMeta.accent} />
+                    </div>
+                    <div>Loading random {activeMeta.label}...</div>
+                  </div>
+                ) : (
+                  <>
+                    {activeGame === 'frame' && (
+                      <FrameGame mode="unlimited" dateStr={dateStr} movies={movies} initialData={unlimitedData} onNewRound={() => loadUnlimited('frame', unlimitedData.puzzleId)} />
+                    )}
+                    {activeGame === 'blur' && (
+                      <HeroRevealGame variant="blur" mode="unlimited" dateStr={dateStr} characters={characters} initialData={unlimitedData} onNewRound={() => loadUnlimited('blur', unlimitedData.puzzleId)} />
+                    )}
+                    {activeGame === 'zoom' && (
+                      <HeroRevealGame variant="zoom" mode="unlimited" dateStr={dateStr} characters={characters} initialData={unlimitedData} onNewRound={() => loadUnlimited('zoom', unlimitedData.puzzleId)} />
+                    )}
+                    {activeGame === 'trivia' && (
+                      <TriviaGame mode="unlimited" dateStr={dateStr} questions={unlimitedData.questions || []} onNewRound={() => loadUnlimited('trivia')} />
+                    )}
+                    {activeGame === 'quote' && (
+                      <QuoteGame mode="unlimited" dateStr={dateStr} quotes={unlimitedData.quotes || []} onNewRound={() => loadUnlimited('quote')} />
+                    )}
+                    {activeGame === 'connections' && (
+                      <ConnectionsGame mode="unlimited" dateStr={dateStr} initialData={unlimitedData} onNewRound={() => loadUnlimited('connections', unlimitedData.puzzleId)} />
+                    )}
+                    {activeGame === 'timeline' && (
+                      <TimelineGame mode="unlimited" dateStr={dateStr} initialData={unlimitedData} onNewRound={() => loadUnlimited('timeline', unlimitedData.puzzleId)} />
+                    )}
+                  </>
+                )
+              ) : null}
+            </div>
+          )}
+
+          {/* TOUCH-FRIENDLY PREV / NEXT GAME STEPPER */}
+          <PrevNextBar
+            activeGame={activeGame}
+            route={route}
+            onSelect={(k) => selectGame(k, true)}
+          />
 
           <footer className="footer">
             <strong>Assemble Daily</strong> — Unofficial fan-made Marvel trivia &amp; guessing arcade. Not affiliated with Marvel Studios or Disney.
