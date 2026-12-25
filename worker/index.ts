@@ -457,6 +457,40 @@ async function requireAdmin(request: Request, env: Env): Promise<UserRow | Respo
   return user;
 }
 
+
+// The built frontend for this release is committed under /release because the
+// deploy path available here can update the Worker script but not re-upload static assets.
+const RELEASE_FRONTEND_BASE = 'https://raw.githubusercontent.com/nodeparadoxs/marvel-fan-games/main/release';
+
+async function serveReleasedFrontend(request: Request, path: string): Promise<Response | null> {
+  if (request.method !== 'GET' && request.method !== 'HEAD') return null;
+  let sourcePath: string | null = null;
+  let contentType = 'text/html; charset=utf-8';
+  if (path === '/assets/index-CO1RkhuI.js') {
+    sourcePath = '/assets/index-CO1RkhuI.js';
+    contentType = 'text/javascript; charset=utf-8';
+  } else if (path === '/assets/index-DkyrC8wj.css') {
+    sourcePath = '/assets/index-DkyrC8wj.css';
+    contentType = 'text/css; charset=utf-8';
+  } else if (!path.startsWith('/assets/') && !path.includes('.')) {
+    sourcePath = '/index.html';
+  }
+  if (!sourcePath) return null;
+  try {
+    const upstream = await fetch(RELEASE_FRONTEND_BASE + sourcePath, {
+      headers: { 'User-Agent': 'marvel-fan-games-worker' },
+    });
+    if (!upstream.ok) return null;
+    const headers = new Headers();
+    headers.set('Content-Type', contentType);
+    headers.set('Cache-Control', 'public, max-age=60');
+    const body = request.method === 'HEAD' ? null : await upstream.arrayBuffer();
+    return new Response(body, { status: 200, headers });
+  } catch {
+    return null;
+  }
+}
+
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
@@ -480,6 +514,8 @@ export default {
 
       // Non-API requests -> Static Assets (with SPA fallback) + security headers
       if (!path.startsWith('/api/')) {
+        const released = await serveReleasedFrontend(request, path);
+        if (released) return withSecurityHeaders(released);
         const assetRes = await env.ASSETS.fetch(request);
         return withSecurityHeaders(assetRes);
       }
