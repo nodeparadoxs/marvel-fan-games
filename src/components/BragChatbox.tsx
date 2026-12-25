@@ -18,11 +18,13 @@ export function BragChatbox({ dayNumber, dateStr, summary, overallStreak, user }
   const [guestName, setGuestName] = useState(() => {
     try { return localStorage.getItem('assemble_guest_name') || ''; } catch { return ''; }
   });
-  const [expanded, setExpanded] = useState(true);
+  const [expanded, setExpanded] = useState(() => (typeof window !== 'undefined' ? window.innerWidth >= 768 : false));
   const [sending, setSending] = useState(false);
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState('');
   const feedRef = useRef<HTMLDivElement>(null);
+
+  const completedCount = Object.keys(summary).length;
 
   const loadMessages = async () => {
     try {
@@ -33,9 +35,13 @@ export function BragChatbox({ dayNumber, dateStr, summary, overallStreak, user }
 
   useEffect(() => {
     loadMessages();
-    const id = setInterval(loadMessages, 20000);
+    const id = setInterval(loadMessages, 25000);
     return () => clearInterval(id);
   }, []);
+
+  useEffect(() => {
+    if (completedCount > 0) loadMessages();
+  }, [completedCount]);
 
   useEffect(() => {
     if (feedRef.current) feedRef.current.scrollTop = feedRef.current.scrollHeight;
@@ -62,9 +68,11 @@ export function BragChatbox({ dayNumber, dateStr, summary, overallStreak, user }
         }),
       });
       setMessages((prev) => [...prev.slice(-59), res.message]);
+      setExpanded(true);
       if (!isBrag) setText('');
     } catch (e: any) {
       setError(e.message || 'Could not post message');
+      setExpanded(true);
     } finally {
       setSending(false);
     }
@@ -84,19 +92,24 @@ export function BragChatbox({ dayNumber, dateStr, summary, overallStreak, user }
     } catch {}
   };
 
-  const completedCount = Object.keys(summary).length;
+  const msgCountSuffix = messages.length > 0 ? ' • ' + messages.length + ' msgs' : '';
 
   return (
     <section className="card chatbox" aria-label="Brag Score Chatbox">
       <div className="chatbox-header">
-        <div className="chatbox-title">
+        <button
+          type="button"
+          className="chatbox-title"
+          onClick={() => setExpanded((e) => !e)}
+          style={{ background: 'none', border: 'none', color: 'inherit', padding: 0, cursor: 'pointer' }}
+        >
           <span className="live-dot" />
-          <MessageSquare size={17} color="#f5b731" />
+          <MessageSquare size={16} color="#f5b731" />
           <span>Brag Box</span>
           <span style={{ fontSize: 12, color: 'var(--text-muted)', fontFamily: 'var(--font-body)', fontWeight: 600 }}>
-            ({completedCount}/7 done today)
+            ({completedCount}/7 done today{msgCountSuffix})
           </span>
-        </div>
+        </button>
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
           <button className="btn btn-gold btn-sm" type="button" onClick={handleBrag} disabled={sending}>
             <Trophy size={14} /> Brag Score
@@ -105,7 +118,7 @@ export function BragChatbox({ dayNumber, dateStr, summary, overallStreak, user }
             {copied ? <Check size={14} color="#4ade80" /> : <Copy size={14} />}
             {copied ? 'Copied' : 'Copy'}
           </button>
-          <button className="btn btn-ghost btn-sm" type="button" onClick={() => setExpanded((e) => !e)} aria-label="Toggle chatbox">
+          <button className="btn btn-ghost btn-sm" type="button" onClick={() => setExpanded((e) => !e)} aria-label={expanded ? 'Collapse chatbox' : 'Expand chatbox'} aria-expanded={expanded}>
             {expanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
           </button>
         </div>
@@ -115,15 +128,18 @@ export function BragChatbox({ dayNumber, dateStr, summary, overallStreak, user }
         <>
           <div className="chat-feed" ref={feedRef}>
             {messages.length === 0 ? (
-              <div style={{ color: 'var(--text-dim)', fontSize: 13, textAlign: 'center', padding: '14px 0' }}>
-                No brags yet today. Finish a game and tap <strong>Brag Score</strong> to be first on the board!
+              <div style={{ color: 'var(--text-dim)', fontSize: 13, textAlign: 'center', padding: '12px 0' }}>
+                {completedCount > 0
+                  ? <>You&apos;ve finished <strong>{completedCount}/7</strong> today! Tap <strong>Brag Score</strong> to post your run to the board.</>
+                  : <>No brags yet today. Finish a game and tap <strong>Brag Score</strong> to be first on the board!</>}
               </div>
             ) : (
               messages.map((m) => (
                 <div key={m.id} className={`chat-msg ${m.isBrag ? 'brag' : ''}`}>
                   <div className="chat-msg-head">
-                    <span className="chat-author">
-                      {m.isBrag ? '🏆 ' : ''}{m.displayName}
+                    <span className="chat-author" style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                      <span>{m.isBrag ? '🏆 ' : ''}{m.displayName}</span>
+                      {m.isGuest && <span className="guest-badge">Guest</span>}
                     </span>
                     <span className="chat-time">
                       {new Date(m.createdAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}
@@ -145,7 +161,8 @@ export function BragChatbox({ dayNumber, dateStr, summary, overallStreak, user }
               <input
                 className="chat-input"
                 style={{ flex: '0 0 130px', minWidth: 100 }}
-                placeholder="Your alias"
+                placeholder="Guest alias"
+                aria-label="Guest alias"
                 value={guestName}
                 onChange={(e) => setGuestName(e.target.value)}
                 maxLength={24}
@@ -154,6 +171,7 @@ export function BragChatbox({ dayNumber, dateStr, summary, overallStreak, user }
             <input
               className="chat-input"
               placeholder="Talk smack or drop a hint-free reaction..."
+              aria-label="Chat message"
               value={text}
               onChange={(e) => setText(e.target.value)}
               maxLength={400}
@@ -162,7 +180,7 @@ export function BragChatbox({ dayNumber, dateStr, summary, overallStreak, user }
               <Send size={14} /> Post
             </button>
           </form>
-          {error && <div style={{ color: '#ff6b70', fontSize: 12, padding: '0 14px 8px' }}>{error}</div>}
+          {error && <div role="alert" style={{ color: '#ff6b70', fontSize: 12, padding: '0 14px 8px' }}>{error}</div>}
         </>
       )}
     </section>

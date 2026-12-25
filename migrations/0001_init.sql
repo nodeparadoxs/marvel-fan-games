@@ -112,6 +112,7 @@ CREATE TABLE IF NOT EXISTS content_timelines (
   id TEXT PRIMARY KEY,
   title TEXT NOT NULL,
   events_json TEXT NOT NULL,
+  order_mode TEXT NOT NULL DEFAULT 'chronological' CHECK (order_mode IN ('chronological', 'release')),
   active INTEGER NOT NULL DEFAULT 1
 );
 
@@ -132,4 +133,16 @@ CREATE TABLE IF NOT EXISTS daily_schedule (
 CREATE TABLE IF NOT EXISTS app_meta (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS image_proxy_tokens (
+  token TEXT PRIMARY KEY,
+  source_url TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS rate_limits (
+  key TEXT PRIMARY KEY,
+  window_start INTEGER NOT NULL,
+  count INTEGER NOT NULL
 );

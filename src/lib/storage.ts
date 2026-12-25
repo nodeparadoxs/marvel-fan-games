@@ -3,6 +3,7 @@ import type { GameKey, StreakEntry, DailyResultsSummary } from './types';
 const STREAKS_KEY = 'assemble_daily_streaks_v1';
 const DAILY_STATE_KEY = 'assemble_daily_state_v1';
 const SUMMARY_KEY = 'assemble_daily_summary_v1';
+const DIST_KEY = 'assemble_daily_dist_v1';
 
 export function getLocalToday(): string {
   const d = new Date();
@@ -12,14 +13,29 @@ export function getLocalToday(): string {
   return `${y}-${m}-${day}`;
 }
 
-function prevDate(dateStr: string): string {
+export function prevDate(dateStr: string): string {
   const d = new Date(dateStr + 'T00:00:00Z');
   d.setUTCDate(d.getUTCDate() - 1);
   return d.toISOString().slice(0, 10);
 }
 
-export function loadStreaks(): Record<string, StreakEntry> {
-  try { return JSON.parse(localStorage.getItem(STREAKS_KEY) || '{}'); } catch { return {}; }
+export function normalizeStreak(s: StreakEntry | undefined, refDate: string): StreakEntry {
+  if (!s) return { current: 0, best: 0, lastDate: null, played: 0, won: 0 };
+  const yesterday = prevDate(refDate);
+  const current = s.lastDate && s.lastDate >= yesterday ? s.current : 0;
+  return { ...s, current };
+}
+
+export function loadStreaks(refDate?: string): Record<string, StreakEntry> {
+  try {
+    const raw = JSON.parse(localStorage.getItem(STREAKS_KEY) || '{}') as Record<string, StreakEntry>;
+    const ref = refDate || getLocalToday();
+    const out: Record<string, StreakEntry> = {};
+    for (const [k, v] of Object.entries(raw)) {
+      out[k] = normalizeStreak(v, ref);
+    }
+    return out;
+  } catch { return {}; }
 }
 
 export function saveStreaks(map: Record<string, StreakEntry>) {
@@ -27,7 +43,7 @@ export function saveStreaks(map: Record<string, StreakEntry>) {
 }
 
 export function recordLocalStreak(key: GameKey | 'overall', dateStr: string, won: boolean): Record<string, StreakEntry> {
-  const map = loadStreaks();
+  const map = loadStreaks(dateStr);
   const cur = map[key] || { current: 0, best: 0, lastDate: null, played: 0, won: 0 };
   if (cur.lastDate === dateStr) return map;
   const consec = cur.lastDate === prevDate(dateStr);
@@ -41,6 +57,20 @@ export function recordLocalStreak(key: GameKey | 'overall', dateStr: string, won
   };
   saveStreaks(map);
   return map;
+}
+
+export function loadGuessDist(): Record<string, number> {
+  try { return JSON.parse(localStorage.getItem(DIST_KEY) || '{}'); } catch { return {}; }
+}
+
+export function recordGuessDist(game: GameKey, won: boolean, bucket: number) {
+  if (game !== 'frame' && game !== 'blur' && game !== 'zoom') return;
+  try {
+    const dist = loadGuessDist();
+    const k = won ? `${game}:${bucket}` : `${game}:X`;
+    dist[k] = (dist[k] || 0) + 1;
+    localStorage.setItem(DIST_KEY, JSON.stringify(dist));
+  } catch {}
 }
 
 export function loadDailyState<T>(dateStr: string, game: GameKey): T | null {
@@ -73,6 +103,46 @@ export function saveDailySummary(dateStr: string, partial: Partial<DailyResultsS
     localStorage.setItem(SUMMARY_KEY, JSON.stringify(all));
     return next;
   } catch { return partial as DailyResultsSummary; }
+}
+
+function rowDots(guesses: number, max: number, won: boolean): string {
+  const squares: string[] = [];
+  for (let i = 1; i <= max; i++) {
+    if (won && i === guesses) squares.push('🟩');
+    else if (i < guesses || (!won && i <= max)) squares.push('🟥');
+    else squares.push('⬛');
+  }
+  return squares.join('');
+}
+
+export function buildGameShareText(game: GameKey, dayNumber: number, dateStr: string, res: any): string {
+  const head = `Assemble Daily #${dayNumber} (${dateStr})`;
+  if (game === 'frame') {
+    const won = res.status === 'won';
+    return `${head} — 🎬 Frame: ${won ? `${res.guesses}/${res.max}` : `X/${res.max}`}\n${rowDots(res.guesses, res.max, won)}`;
+  }
+  if (game === 'blur') {
+    const won = res.status === 'won';
+    return `${head} — 😶‍🌫️ Blurry: ${won ? `${res.guesses}/${res.max}` : `X/${res.max}`}\n${rowDots(res.guesses, res.max, won)}`;
+  }
+  if (game === 'zoom') {
+    const won = res.status === 'won';
+    return `${head} — 🔍 Zoom: ${won ? `${res.guesses}/${res.max}` : `X/${res.max}`}\n${rowDots(res.guesses, res.max, won)}`;
+  }
+  if (game === 'trivia') {
+    const grid = Array.from({ length: res.max }, (_, i) => (i < res.score ? '🟩' : '🟥')).join('');
+    return `${head} — 🧠 Trivia: ${res.score}/${res.max}\n${grid}`;
+  }
+  if (game === 'quote') {
+    const grid = Array.from({ length: res.max }, (_, i) => (i < res.score ? '🟩' : '🟥')).join('');
+    return `${head} — 💬 Quotes: ${res.score}/${res.max}\n${grid}`;
+  }
+  if (game === 'connections') {
+    const grid = '🟦'.repeat(res.solved) + '⬛'.repeat(Math.max(0, 4 - res.solved));
+    return `${head} — 🧩 4×4: ${res.status === 'won' ? `✓ (${res.mistakes} mistakes)` : `${res.solved}/4`}\n${grid}`;
+  }
+  const grid = '🟩'.repeat(res.locked) + '🟥'.repeat(Math.max(0, 5 - res.locked));
+  return `${head} — ⏳ Timeline: ${res.status === 'won' ? `${res.attempts}/4` : `${res.locked}/5 locked`}\n${grid}`;
 }
 
 export function buildBragMessage(dayNumber: number, dateStr: string, summary: DailyResultsSummary, overallStreak: number): string {

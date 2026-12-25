@@ -1,8 +1,8 @@
 import React, { useState, useEffect } from 'react';
-import { Grid3X3, Shuffle, RefreshCw } from 'lucide-react';
+import { Grid3X3, Shuffle, RefreshCw, Copy, Check, ArrowRight } from 'lucide-react';
 import { api } from '../lib/api';
 import type { ConnGroup } from '../lib/types';
-import { loadDailyState, saveDailyState } from '../lib/storage';
+import { loadDailyState, saveDailyState, buildGameShareText } from '../lib/storage';
 
 interface ConnState {
   solvedGroups: ConnGroup[];
@@ -14,31 +14,45 @@ interface ConnState {
 interface Props {
   mode: 'daily' | 'unlimited';
   dateStr: string;
+  dayNumber?: number;
   initialData: { id?: string; puzzleId?: string; title: string; tiles: string[]; maxMistakes: number };
-  onComplete?: (res: { status: 'won' | 'lost'; mistakes: number; solved: number }) => void;
+  restoredState?: ConnState | null;
+  onComplete?: (res: { status: 'won' | 'lost'; mistakes: number; solved: number }, state: ConnState) => void;
   onNewRound?: () => void;
+  onNextGame?: () => void;
 }
 
-export function ConnectionsGame({ mode, dateStr, initialData, onComplete, onNewRound }: Props) {
+export function ConnectionsGame({ mode, dateStr, dayNumber = 1, initialData, restoredState, onComplete, onNewRound, onNextGame }: Props) {
   const maxMistakes = initialData.maxMistakes || 4;
-  const [state, setState] = useState<ConnState>(() => {
-    if (mode === 'daily') return loadDailyState<ConnState>(dateStr, 'connections') || { solvedGroups: [], mistakes: 0, status: 'playing', triedKeys: [] };
+  const getInitial = (): ConnState => {
+    if (mode === 'daily') {
+      return loadDailyState<ConnState>(dateStr, 'connections') || (restoredState && Array.isArray(restoredState.solvedGroups) ? restoredState : { solvedGroups: [], mistakes: 0, status: 'playing', triedKeys: [] });
+    }
     return { solvedGroups: [], mistakes: 0, status: 'playing', triedKeys: [] };
+  };
+
+  const [state, setState] = useState<ConnState>(getInitial);
+  const [remaining, setRemaining] = useState<string[]>(() => {
+    const init = getInitial();
+    const solvedSet = new Set(init.solvedGroups.flatMap((g) => g.items));
+    return initialData.tiles.filter((t) => !solvedSet.has(t));
   });
-  const [remaining, setRemaining] = useState<string[]>(initialData.tiles);
   const [selected, setSelected] = useState<string[]>([]);
   const [toast, setToast] = useState('');
+  const [errMsg, setErrMsg] = useState('');
   const [busy, setBusy] = useState(false);
+  const [copied, setCopied] = useState(false);
 
   useEffect(() => {
-    const saved = mode === 'daily' ? loadDailyState<ConnState>(dateStr, 'connections') : null;
-    const init: ConnState = saved || { solvedGroups: [], mistakes: 0, status: 'playing', triedKeys: [] };
+    const init = getInitial();
     setState(init);
     const solvedSet = new Set(init.solvedGroups.flatMap((g) => g.items));
     setRemaining(initialData.tiles.filter((t) => !solvedSet.has(t)));
     setSelected([]);
     setToast('');
-  }, [mode, dateStr, initialData.id, initialData.puzzleId]);
+    setErrMsg('');
+    setCopied(false);
+  }, [mode, dateStr, initialData.id, initialData.puzzleId, restoredState?.status]);
 
   const toggle = (tile: string) => {
     if (state.status !== 'playing') return;
@@ -69,6 +83,7 @@ export function ConnectionsGame({ mode, dateStr, initialData, onComplete, onNewR
     }
     setBusy(true);
     setToast('');
+    setErrMsg('');
     try {
       const endpoint = mode === 'daily' ? '/api/daily/guess' : '/api/unlimited/guess';
       const payload = mode === 'daily'
@@ -84,7 +99,7 @@ export function ConnectionsGame({ mode, dateStr, initialData, onComplete, onNewR
         setRemaining((r) => r.filter((t) => !selected.includes(t)));
         setSelected([]);
         if (mode === 'daily') saveDailyState(dateStr, 'connections', next);
-        if (nextStatus === 'won' && onComplete) onComplete({ status: 'won', mistakes: next.mistakes, solved: 4 });
+        if (nextStatus === 'won' && onComplete) onComplete({ status: 'won', mistakes: next.mistakes, solved: 4 }, next);
       } else {
         const nextMistakes = state.mistakes + 1;
         const lost = Boolean(res.finished);
@@ -103,11 +118,23 @@ export function ConnectionsGame({ mode, dateStr, initialData, onComplete, onNewR
           setToast(res.oneAway ? '⚡ One away! 3 of 4 match a category.' : '✕ Not a matching group.');
         }
         if (mode === 'daily') saveDailyState(dateStr, 'connections', next);
-        if (lost && onComplete) onComplete({ status: 'lost', mistakes: nextMistakes, solved: state.solvedGroups.length });
+        if (lost && onComplete) onComplete({ status: 'lost', mistakes: nextMistakes, solved: state.solvedGroups.length }, next);
       }
+    } catch (e: any) {
+      setErrMsg(e.message || 'Could not check group. Please try again.');
     } finally {
       setBusy(false);
     }
+  };
+
+  const copyShare = async () => {
+    const solved = state.status === 'won' ? 4 : state.solvedGroups.filter((g) => g).length;
+    const text = buildGameShareText('connections', dayNumber, dateStr, { status: state.status, mistakes: state.mistakes, solved });
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    } catch {}
   };
 
   return (
@@ -119,17 +146,23 @@ export function ConnectionsGame({ mode, dateStr, initialData, onComplete, onNewR
             <span className="tier-badge tier-medium" style={{ fontSize: 10 }}>Connections</span>
           </h2>
           <p className="game-desc">
-            Group 16 Marvel tiles into 4 hidden categories (Yellow, Green, Blue, Purple). Theme hint: <strong>{initialData.title}</strong>
+            Group 16 Marvel tiles into 4 hidden categories (Yellow, Green, Blue, Purple). Theme: <strong>{initialData.title}</strong>
           </p>
         </div>
         {mode === 'unlimited' && (
-          <button className="btn btn-ghost btn-sm" onClick={onNewRound}><RefreshCw size={14} /> New Grid</button>
+          <button className="btn btn-ghost btn-sm" type="button" onClick={onNewRound}><RefreshCw size={14} /> New Grid</button>
         )}
       </div>
 
       {toast && (
-        <div style={{ textAlign: 'center', padding: '7px 12px', borderRadius: 9, background: 'var(--gold-soft)', border: '1px solid rgba(245,183,49,0.4)', color: 'var(--gold)', fontSize: 12, fontWeight: 700, marginBottom: 8 }}>
+        <div role="status" style={{ textAlign: 'center', padding: '7px 12px', borderRadius: 9, background: 'var(--gold-soft)', border: '1px solid rgba(245,183,49,0.4)', color: 'var(--gold)', fontSize: 12, fontWeight: 700, marginBottom: 8 }}>
           {toast}
+        </div>
+      )}
+
+      {errMsg && (
+        <div role="alert" style={{ textAlign: 'center', padding: '7px 12px', borderRadius: 9, background: 'var(--red-soft)', border: '1px solid rgba(230,36,41,0.45)', color: '#ff8a8e', fontSize: 12, marginBottom: 8 }}>
+          {errMsg}
         </div>
       )}
 
@@ -146,6 +179,7 @@ export function ConnectionsGame({ mode, dateStr, initialData, onComplete, onNewR
             <button
               key={tile}
               type="button"
+              aria-pressed={selected.includes(tile)}
               className={`conn-tile ${selected.includes(tile) ? 'selected' : ''}`}
               onClick={() => toggle(tile)}
             >
@@ -179,11 +213,26 @@ export function ConnectionsGame({ mode, dateStr, initialData, onComplete, onNewR
           <div style={{ fontFamily: 'var(--font-display)', fontSize: 26, fontWeight: 800, textTransform: 'uppercase' }}>
             {state.status === 'won' ? `Assembled! (${state.mistakes} mistake${state.mistakes === 1 ? '' : 's'})` : 'Out of mistakes — Full board revealed!'}
           </div>
-          {mode === 'unlimited' && (
-            <button className="btn btn-gold btn-sm" style={{ marginTop: 12 }} onClick={onNewRound}>
-              <RefreshCw size={14} /> Next Random 4×4
-            </button>
-          )}
+          <div style={{ display: 'flex', gap: 8, justifyContent: 'center', flexWrap: 'wrap', marginTop: 12 }}>
+            {mode === 'daily' && (
+              <>
+                <button className="btn btn-ghost btn-sm" type="button" onClick={copyShare}>
+                  {copied ? <Check size={14} color="#4ade80" /> : <Copy size={14} />}
+                  {copied ? 'Copied Grid!' : 'Share Grid'}
+                </button>
+                {onNextGame && (
+                  <button className="btn btn-gold btn-sm" type="button" onClick={onNextGame}>
+                    Next Game <ArrowRight size={14} />
+                  </button>
+                )}
+              </>
+            )}
+            {mode === 'unlimited' && (
+              <button className="btn btn-gold btn-sm" type="button" onClick={onNewRound}>
+                <RefreshCw size={14} /> Next Random 4×4
+              </button>
+            )}
+          </div>
         </div>
       )}
     </div>

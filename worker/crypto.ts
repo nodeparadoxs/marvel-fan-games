@@ -14,6 +14,20 @@ function fromHex(hex: string): Uint8Array {
   return out;
 }
 
+function toBase64Url(bytes: Uint8Array): string {
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
+
+function fromBase64Url(s: string): Uint8Array {
+  const pad = s.length % 4 === 0 ? '' : '='.repeat(4 - (s.length % 4));
+  const bin = atob(s.replace(/-/g, '+').replace(/_/g, '/') + pad);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
 export function randomId(prefix = ''): string {
   const bytes = new Uint8Array(12);
   crypto.getRandomValues(bytes);
@@ -30,6 +44,48 @@ export async function sha256Hex(input: string): Promise<string> {
   const data = new TextEncoder().encode(input);
   const digest = await crypto.subtle.digest('SHA-256', data);
   return toHex(new Uint8Array(digest));
+}
+
+export async function hmacHex(secret: string, message: string): Promise<string> {
+  const key = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(secret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign']
+  );
+  const sig = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(message));
+  return toHex(new Uint8Array(sig));
+}
+
+async function deriveAesKey(secret: string): Promise<CryptoKey> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('ad-aes:' + secret));
+  return crypto.subtle.importKey('raw', digest, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
+}
+
+export async function sealRoundToken(secret: string, payload: Record<string, unknown>): Promise<string> {
+  const key = await deriveAesKey(secret);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const plaintext = new TextEncoder().encode(JSON.stringify(payload));
+  const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, plaintext);
+  const combined = new Uint8Array(iv.length + ct.byteLength);
+  combined.set(iv, 0);
+  combined.set(new Uint8Array(ct), iv.length);
+  return toBase64Url(combined);
+}
+
+export async function openRoundToken<T = Record<string, unknown>>(secret: string, token: string): Promise<T | null> {
+  try {
+    const combined = fromBase64Url(token);
+    if (combined.length < 13) return null;
+    const iv = combined.slice(0, 12);
+    const ct = combined.slice(12);
+    const key = await deriveAesKey(secret);
+    const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, ct);
+    return JSON.parse(new TextDecoder().decode(pt)) as T;
+  } catch {
+    return null;
+  }
 }
 
 export async function hashPassword(password: string, saltHex?: string): Promise<{ hash: string; salt: string }> {

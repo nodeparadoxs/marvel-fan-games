@@ -1,15 +1,16 @@
 import React, { useState, useEffect } from 'react';
-import { Film, Lock, Unlock, RefreshCw, Sparkles } from 'lucide-react';
+import { Film, Lock, Unlock, RefreshCw, Sparkles, Copy, Check, ArrowRight } from 'lucide-react';
 import { AutocompleteInput, type AcOption } from '../components/AutocompleteInput';
 import { api } from '../lib/api';
-import type { CatalogMovie } from '../lib/types';
-import { loadDailyState, saveDailyState } from '../lib/storage';
+import type { CatalogMovie, MovieFeedback } from '../lib/types';
+import { loadDailyState, saveDailyState, buildGameShareText } from '../lib/storage';
 
-interface GuessItem { id: string; title: string; correct: boolean; }
+interface GuessItem { id: string; title: string; correct: boolean; feedback?: MovieFeedback; }
 
 interface FrameState {
   guesses: GuessItem[];
   status: 'playing' | 'won' | 'lost';
+  frame1Hint?: string;
   frame2Url?: string;
   frame2Hint?: string;
   answer?: { id: string; title: string; year: number; mediaType: string; phase: string };
@@ -18,40 +19,46 @@ interface FrameState {
 interface Props {
   mode: 'daily' | 'unlimited';
   dateStr: string;
+  dayNumber?: number;
   movies: CatalogMovie[];
-  initialData: { frame1Url: string; frame1Hint: string; maxGuesses: number; bonusAfterWrong: number; puzzleId?: string };
-  onComplete?: (res: { status: 'won' | 'lost'; guesses: number; max: number }) => void;
+  initialData: { frame1Url: string; maxGuesses: number; bonusAfterWrong: number; puzzleId?: string };
+  restoredState?: FrameState | null;
+  onComplete?: (res: { status: 'won' | 'lost'; guesses: number; max: number }, state: FrameState) => void;
   onNewRound?: () => void;
+  onNextGame?: () => void;
 }
 
-export function FrameGame({ mode, dateStr, movies, initialData, onComplete, onNewRound }: Props) {
+export function FrameGame({ mode, dateStr, dayNumber = 1, movies, initialData, restoredState, onComplete, onNewRound, onNextGame }: Props) {
   const maxGuesses = initialData.maxGuesses || 7;
   const bonusAfter = initialData.bonusAfterWrong || 5;
 
-  const [state, setState] = useState<FrameState>(() => {
+  const getInitial = (): FrameState => {
     if (mode === 'daily') {
-      return loadDailyState<FrameState>(dateStr, 'frame') || { guesses: [], status: 'playing' };
+      return loadDailyState<FrameState>(dateStr, 'frame') || (restoredState && Array.isArray(restoredState.guesses) ? restoredState : { guesses: [], status: 'playing' });
     }
     return { guesses: [], status: 'playing' };
-  });
+  };
+
+  const [state, setState] = useState<FrameState>(getInitial);
   const [activeFrame, setActiveFrame] = useState<1 | 2>(1);
   const [busy, setBusy] = useState(false);
   const [imgErr, setImgErr] = useState(false);
+  const [errMsg, setErrMsg] = useState('');
   const [unlockedToast, setUnlockedToast] = useState(false);
+  const [copied, setCopied] = useState(false);
 
   useEffect(() => {
-    if (mode === 'daily') {
-      setState(loadDailyState<FrameState>(dateStr, 'frame') || { guesses: [], status: 'playing' });
-    } else {
-      setState({ guesses: [], status: 'playing' });
-    }
+    setState(getInitial());
     setActiveFrame(1);
     setImgErr(false);
+    setErrMsg('');
     setUnlockedToast(false);
-  }, [mode, dateStr, initialData.frame1Url]);
+    setCopied(false);
+  }, [mode, dateStr, initialData.frame1Url, restoredState?.status]);
 
   const wrongCount = state.guesses.filter((g) => !g.correct).length;
   const hasFrame2 = Boolean(state.frame2Url);
+  const wrongLeftForFrame2 = Math.max(0, bonusAfter - wrongCount);
   const usedIds = new Set(state.guesses.map((g) => g.id));
 
   const options: AcOption[] = movies
@@ -65,6 +72,7 @@ export function FrameGame({ mode, dateStr, movies, initialData, onComplete, onNe
   const handleGuess = async (opt: AcOption) => {
     if (busy || state.status !== 'playing') return;
     setBusy(true);
+    setErrMsg('');
     try {
       const endpoint = mode === 'daily' ? '/api/daily/guess' : '/api/unlimited/guess';
       const payload = mode === 'daily'
@@ -72,13 +80,17 @@ export function FrameGame({ mode, dateStr, movies, initialData, onComplete, onNe
         : { game: 'frame', puzzleId: initialData.puzzleId, movieId: opt.id, wrongCount };
       const res = await api<any>(endpoint, { method: 'POST', body: JSON.stringify(payload) });
 
-      const nextGuesses = [...state.guesses, { id: opt.id, title: opt.label, correct: res.correct }];
+      const nextGuesses: GuessItem[] = [
+        ...state.guesses,
+        { id: opt.id, title: opt.label, correct: res.correct, feedback: res.feedback },
+      ];
       const nextStatus: FrameState['status'] = res.correct ? 'won' : res.finished ? 'lost' : 'playing';
       const newlyUnlocked = !state.frame2Url && Boolean(res.frame2Url);
 
       const next: FrameState = {
         guesses: nextGuesses,
         status: nextStatus,
+        frame1Hint: res.frame1Hint || state.frame1Hint,
         frame2Url: res.frame2Url || state.frame2Url,
         frame2Hint: res.frame2Hint || state.frame2Hint,
         answer: res.answer || state.answer,
@@ -91,11 +103,22 @@ export function FrameGame({ mode, dateStr, movies, initialData, onComplete, onNe
         setUnlockedToast(true);
       }
       if (nextStatus !== 'playing' && onComplete) {
-        onComplete({ status: nextStatus, guesses: nextGuesses.length, max: maxGuesses });
+        onComplete({ status: nextStatus, guesses: nextGuesses.length, max: maxGuesses }, next);
       }
+    } catch (e: any) {
+      setErrMsg(e.message || 'Could not check your guess. Please try again.');
     } finally {
       setBusy(false);
     }
+  };
+
+  const copyShare = async () => {
+    const text = buildGameShareText('frame', dayNumber, dateStr, { status: state.status, guesses: state.guesses.length, max: maxGuesses });
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    } catch {}
   };
 
   const currentUrl = activeFrame === 2 && state.frame2Url ? state.frame2Url : initialData.frame1Url;
@@ -109,11 +132,11 @@ export function FrameGame({ mode, dateStr, movies, initialData, onComplete, onNe
             <span className="tier-badge tier-hard" style={{ fontSize: 10 }}>Main Game</span>
           </h2>
           <p className="game-desc">
-            Name the Marvel movie or Disney+ show from an obscure scene frame. After <strong>5 wrong tries</strong>, a 2nd frame unlocks!
+            Name the Marvel movie or Disney+ show from an obscure scene frame. <strong>3 wrong guesses</strong> unlocks a hint; <strong>5 wrong guesses</strong> unlocks Frame 2!
           </p>
         </div>
         {mode === 'unlimited' && (
-          <button className="btn btn-ghost btn-sm" onClick={onNewRound}>
+          <button className="btn btn-ghost btn-sm" type="button" onClick={onNewRound}>
             <RefreshCw size={14} /> New Frame
           </button>
         )}
@@ -133,7 +156,9 @@ export function FrameGame({ mode, dateStr, movies, initialData, onComplete, onNe
           disabled={!hasFrame2}
           onClick={() => { setActiveFrame(2); setImgErr(false); }}
         >
-          {hasFrame2 ? <><Unlock size={12} style={{ verticalAlign: -1, marginRight: 4 }} />Frame 2</> : <><Lock size={12} style={{ verticalAlign: -1, marginRight: 4 }} />Frame 2 ({Math.max(0, bonusAfter - wrongCount)} wrong left)</>}
+          {hasFrame2
+            ? <><Unlock size={12} style={{ verticalAlign: -1, marginRight: 4 }} />Frame 2</>
+            : <><Lock size={12} style={{ verticalAlign: -1, marginRight: 4 }} />Frame 2 ({wrongLeftForFrame2} wrong guess{wrongLeftForFrame2 === 1 ? '' : 'es'} until unlock)</>}
         </button>
       </div>
 
@@ -148,12 +173,11 @@ export function FrameGame({ mode, dateStr, movies, initialData, onComplete, onNe
           <img
             src={currentUrl}
             alt="Obscure Marvel movie or show frame"
-            referrerPolicy="no-referrer"
             onError={() => setImgErr(true)}
           />
         ) : (
           <div style={{ height: '100%', display: 'grid', placeItems: 'center', padding: 20, textAlign: 'center', color: 'var(--text-muted)', fontSize: 13 }}>
-            Image couldn&apos;t load from source host. Clue: {activeFrame === 2 ? state.frame2Hint : initialData.frame1Hint}
+            Image couldn&apos;t load right now.{state.frame1Hint ? ` Clue: ${activeFrame === 2 && state.frame2Hint ? state.frame2Hint : state.frame1Hint}` : ' Try a guess or switch frames.'}
           </div>
         )}
       </div>
@@ -162,13 +186,25 @@ export function FrameGame({ mode, dateStr, movies, initialData, onComplete, onNe
         {Array.from({ length: maxGuesses }).map((_, i) => {
           const g = state.guesses[i];
           const cls = g ? (g.correct ? 'win' : 'wrong') : i >= bonusAfter ? 'bonus' : '';
-          return <div key={i} className={`guess-dot ${cls}`} title={i === bonusAfter ? 'Frame 2 unlocks before this guess!' : undefined} />;
+          return (
+            <div
+              key={i}
+              className={`guess-dot ${cls}`}
+              title={i === bonusAfter ? 'Frame 2 is unlocked for this guess (after 5 wrong guesses)' : `Guess ${i + 1}`}
+            />
+          );
         })}
       </div>
 
-      {wrongCount >= 3 && state.status === 'playing' && (
+      {wrongCount >= 3 && state.status === 'playing' && (activeFrame === 2 ? state.frame2Hint : state.frame1Hint) && (
         <div style={{ maxWidth: 560, margin: '0 auto 10px', textAlign: 'center', fontSize: 12, color: 'var(--text-muted)' }}>
-          Hint: <span style={{ color: 'var(--gold)', fontWeight: 600 }}>{activeFrame === 2 && state.frame2Hint ? state.frame2Hint : initialData.frame1Hint}</span>
+          Hint: <span style={{ color: 'var(--gold)', fontWeight: 600 }}>{activeFrame === 2 && state.frame2Hint ? state.frame2Hint : state.frame1Hint}</span>
+        </div>
+      )}
+
+      {errMsg && (
+        <div role="alert" style={{ maxWidth: 560, margin: '0 auto 10px', padding: '8px 12px', borderRadius: 8, background: 'var(--red-soft)', border: '1px solid rgba(230,36,41,0.45)', color: '#ff8a8e', fontSize: 12, textAlign: 'center' }}>
+          {errMsg}
         </div>
       )}
 
@@ -185,9 +221,24 @@ export function FrameGame({ mode, dateStr, movies, initialData, onComplete, onNe
       {state.guesses.length > 0 && (
         <div className="guess-history">
           {state.guesses.map((g, i) => (
-            <div key={i} className={`guess-pill ${g.correct ? 'win' : ''}`}>
-              <span>{i + 1}. {g.title}</span>
-              <span>{g.correct ? '✓ MATCH' : '✕'}</span>
+            <div key={i} className={`guess-pill ${g.correct ? 'win' : ''}`} style={{ flexDirection: 'column', alignItems: 'stretch', gap: 5 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span>{i + 1}. {g.title}</span>
+                <span>{g.correct ? '✓ MATCH' : '✕'}</span>
+              </div>
+              {!g.correct && g.feedback && (
+                <div className="clue-chips">
+                  <span className={`clue-chip ${g.feedback.yearDir === 'exact' ? 'exact' : ''}`}>
+                    Year: {g.feedback.year} {g.feedback.yearDir === 'exact' ? '✓' : g.feedback.yearDir === 'higher' ? '↑ Newer' : '↓ Older'}
+                  </span>
+                  <span className={`clue-chip ${g.feedback.phaseMatch ? 'exact' : ''}`}>
+                    {g.feedback.phase} {g.feedback.phaseMatch ? '✓' : '✕'}
+                  </span>
+                  <span className={`clue-chip ${g.feedback.mediaMatch ? 'exact' : ''}`}>
+                    {g.feedback.mediaType === 'show' ? 'Series' : 'Film'} {g.feedback.mediaMatch ? '✓' : '✕'}
+                  </span>
+                </div>
+              )}
             </div>
           ))}
         </div>
@@ -201,11 +252,26 @@ export function FrameGame({ mode, dateStr, movies, initialData, onComplete, onNe
           <div style={{ fontSize: 15, fontWeight: 700, marginTop: 4 }}>
             {state.answer.title} <span style={{ color: 'var(--text-muted)', fontWeight: 500 }}>({state.answer.year} • {state.answer.phase})</span>
           </div>
-          {mode === 'unlimited' && (
-            <button className="btn btn-gold btn-sm" style={{ marginTop: 12 }} onClick={onNewRound}>
-              <RefreshCw size={14} /> Next Random Frame
-            </button>
-          )}
+          <div style={{ display: 'flex', gap: 8, justifyContent: 'center', flexWrap: 'wrap', marginTop: 12 }}>
+            {mode === 'daily' && (
+              <>
+                <button className="btn btn-ghost btn-sm" type="button" onClick={copyShare}>
+                  {copied ? <Check size={14} color="#4ade80" /> : <Copy size={14} />}
+                  {copied ? 'Copied Grid!' : 'Share Grid'}
+                </button>
+                {onNextGame && (
+                  <button className="btn btn-gold btn-sm" type="button" onClick={onNextGame}>
+                    Next Game <ArrowRight size={14} />
+                  </button>
+                )}
+              </>
+            )}
+            {mode === 'unlimited' && (
+              <button className="btn btn-gold btn-sm" type="button" onClick={onNewRound}>
+                <RefreshCw size={14} /> Next Random Frame
+              </button>
+            )}
+          </div>
         </div>
       )}
     </div>

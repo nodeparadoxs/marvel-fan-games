@@ -1,9 +1,9 @@
 import React, { useState, useEffect } from 'react';
-import { Clock, ArrowUp, ArrowDown, Lock, RefreshCw, Check } from 'lucide-react';
+import { Clock, ArrowUp, ArrowDown, Lock, RefreshCw, Check, Copy, ArrowRight } from 'lucide-react';
 import { api } from '../lib/api';
-import { loadDailyState, saveDailyState } from '../lib/storage';
+import { loadDailyState, saveDailyState, buildGameShareText } from '../lib/storage';
 
-interface EventItem { idx: number; label: string; }
+interface EventItem { id: string; label: string; }
 interface OrderedReveal { label: string; year: string; note: string; }
 
 interface TimelineState {
@@ -17,13 +17,18 @@ interface TimelineState {
 interface Props {
   mode: 'daily' | 'unlimited';
   dateStr: string;
-  initialData: { id?: string; puzzleId?: string; title: string; events: EventItem[]; maxAttempts: number };
-  onComplete?: (res: { status: 'won' | 'lost'; attempts: number; locked: number }) => void;
+  dayNumber?: number;
+  initialData: { id?: string; puzzleId?: string; title: string; orderMode?: 'chronological' | 'release'; events: EventItem[]; maxAttempts: number };
+  restoredState?: TimelineState | null;
+  onComplete?: (res: { status: 'won' | 'lost'; attempts: number; locked: number }, state: TimelineState) => void;
   onNewRound?: () => void;
+  onNextGame?: () => void;
 }
 
-export function TimelineGame({ mode, dateStr, initialData, onComplete, onNewRound }: Props) {
+export function TimelineGame({ mode, dateStr, dayNumber = 1, initialData, restoredState, onComplete, onNewRound, onNextGame }: Props) {
   const maxAttempts = initialData.maxAttempts || 4;
+  const orderMode = initialData.orderMode === 'release' ? 'release' : 'chronological';
+
   const freshState = (): TimelineState => ({
     order: initialData.events,
     lockedPos: initialData.events.map(() => false),
@@ -31,18 +36,28 @@ export function TimelineGame({ mode, dateStr, initialData, onComplete, onNewRoun
     status: 'playing',
   });
 
-  const [state, setState] = useState<TimelineState>(() => {
-    if (mode === 'daily') return loadDailyState<TimelineState>(dateStr, 'timeline') || freshState();
+  const getInitial = (): TimelineState => {
+    if (mode === 'daily') {
+      const local = loadDailyState<TimelineState>(dateStr, 'timeline');
+      if (local && Array.isArray(local.order) && local.order.every((e) => typeof e?.id === 'string')) return local;
+      if (restoredState && Array.isArray(restoredState.order) && restoredState.order.every((e) => typeof e?.id === 'string')) return restoredState;
+      return freshState();
+    }
     return freshState();
-  });
+  };
+
+  const [state, setState] = useState<TimelineState>(getInitial);
   const [selectedIdx, setSelectedIdx] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
+  const [errMsg, setErrMsg] = useState('');
+  const [copied, setCopied] = useState(false);
 
   useEffect(() => {
-    if (mode === 'daily') setState(loadDailyState<TimelineState>(dateStr, 'timeline') || freshState());
-    else setState(freshState());
+    setState(getInitial());
     setSelectedIdx(null);
-  }, [mode, dateStr, initialData.id, initialData.puzzleId]);
+    setErrMsg('');
+    setCopied(false);
+  }, [mode, dateStr, initialData.id, initialData.puzzleId, restoredState?.status]);
 
   const swap = (a: number, b: number) => {
     if (state.status !== 'playing' || state.lockedPos[a] || state.lockedPos[b]) return;
@@ -72,13 +87,14 @@ export function TimelineGame({ mode, dateStr, initialData, onComplete, onNewRoun
   const checkOrder = async () => {
     if (busy || state.status !== 'playing') return;
     setBusy(true);
+    setErrMsg('');
     setSelectedIdx(null);
     try {
       const attempt = state.attempts + 1;
       const endpoint = mode === 'daily' ? '/api/daily/guess' : '/api/unlimited/guess';
       const payload = mode === 'daily'
-        ? { game: 'timeline', date: dateStr, order: state.order.map((e) => e.idx), attempt }
-        : { game: 'timeline', puzzleId: initialData.puzzleId, order: state.order.map((e) => e.idx), attempt };
+        ? { game: 'timeline', date: dateStr, order: state.order.map((e) => e.id), attempt }
+        : { game: 'timeline', puzzleId: initialData.puzzleId, order: state.order.map((e) => e.id), attempt };
       const res = await api<any>(endpoint, { method: 'POST', body: JSON.stringify(payload) });
 
       const nextStatus: TimelineState['status'] = res.won ? 'won' : res.finished ? 'lost' : 'playing';
@@ -92,8 +108,10 @@ export function TimelineGame({ mode, dateStr, initialData, onComplete, onNewRoun
       setState(next);
       if (mode === 'daily') saveDailyState(dateStr, 'timeline', next);
       if (nextStatus !== 'playing' && onComplete) {
-        onComplete({ status: nextStatus, attempts: attempt, locked: res.exactCount });
+        onComplete({ status: nextStatus, attempts: attempt, locked: res.exactCount }, next);
       }
+    } catch (e: any) {
+      setErrMsg(e.message || 'Could not check timeline order. Please try again.');
     } finally {
       setBusy(false);
     }
@@ -101,22 +119,41 @@ export function TimelineGame({ mode, dateStr, initialData, onComplete, onNewRoun
 
   const lockedCount = state.lockedPos.filter(Boolean).length;
 
+  const copyShare = async () => {
+    const text = buildGameShareText('timeline', dayNumber, dateStr, { status: state.status, attempts: state.attempts, locked: lockedCount });
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    } catch {}
+  };
+
   return (
     <div className="card game-card">
       <div className="game-header">
         <div>
-          <h2 className="game-title" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <h2 className="game-title" style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             <Clock size={22} color="#3b82f6" /> Sacred Timeline
-            <span className="tier-badge tier-deep" style={{ fontSize: 10 }}>Order</span>
+            <span className={`tier-badge ${orderMode === 'release' ? 'tier-medium' : 'tier-deep'}`} style={{ fontSize: 10 }}>
+              {orderMode === 'release' ? 'Release Order' : 'In-Universe Chronology'}
+            </span>
           </h2>
           <p className="game-desc">
-            Put these 5 events in <strong>earliest → latest</strong> chronological order ({initialData.title}). Tap two cards to swap or use arrows!
+            Sort these 5 events <strong>earliest → latest</strong> by{' '}
+            <strong>{orderMode === 'release' ? 'real-world release date' : 'in-universe timeline chronology'}</strong>{' '}
+            ({initialData.title}). Select two rows to swap or use arrows!
           </p>
         </div>
         {mode === 'unlimited' && (
-          <button className="btn btn-ghost btn-sm" onClick={onNewRound}><RefreshCw size={14} /> New Timeline</button>
+          <button className="btn btn-ghost btn-sm" type="button" onClick={onNewRound}><RefreshCw size={14} /> New Timeline</button>
         )}
       </div>
+
+      {errMsg && (
+        <div role="alert" style={{ maxWidth: 560, margin: '0 auto 10px', padding: '8px 12px', borderRadius: 8, background: 'var(--red-soft)', border: '1px solid rgba(230,36,41,0.45)', color: '#ff8a8e', fontSize: 12, textAlign: 'center' }}>
+          {errMsg}
+        </div>
+      )}
 
       {state.status === 'playing' ? (
         <>
@@ -130,19 +167,26 @@ export function TimelineGame({ mode, dateStr, initialData, onComplete, onNewRoun
               const wrongAfterTry = state.attempts > 0 && !isLocked;
               return (
                 <div
-                  key={ev.idx}
+                  key={ev.id}
                   className={`timeline-row ${isLocked ? 'locked' : ''} ${isSelected ? 'selected' : ''} ${wrongAfterTry && !isSelected ? 'wrong-flash' : ''}`}
-                  onClick={() => handleTapRow(pos)}
-                  style={{ cursor: isLocked ? 'default' : 'pointer' }}
                 >
-                  <div className="timeline-pos">{isLocked ? <Lock size={13} /> : pos + 1}</div>
-                  <div style={{ flex: 1, fontSize: 14, fontWeight: 600 }}>{ev.label}</div>
+                  <button
+                    type="button"
+                    className="timeline-row-btn"
+                    disabled={isLocked}
+                    aria-pressed={isSelected}
+                    aria-label={`Position ${pos + 1}: ${ev.label}${isLocked ? ' (locked in correct spot)' : isSelected ? ' (selected to swap)' : ''}`}
+                    onClick={() => handleTapRow(pos)}
+                  >
+                    <span className="timeline-pos">{isLocked ? <Lock size={13} /> : pos + 1}</span>
+                    <span style={{ flex: 1, fontSize: 14, fontWeight: 600, textAlign: 'left' }}>{ev.label}</span>
+                  </button>
                   {!isLocked && (
-                    <div style={{ display: 'flex', gap: 4 }} onClick={(e) => e.stopPropagation()}>
-                      <button className="btn btn-ghost btn-sm" style={{ padding: '4px 6px' }} type="button" onClick={() => moveDir(pos, -1)} aria-label="Move up">
+                    <div style={{ display: 'flex', gap: 4, flexShrink: 0 }}>
+                      <button className="btn btn-ghost btn-sm" style={{ padding: '4px 6px' }} type="button" onClick={() => moveDir(pos, -1)} aria-label={`Move ${ev.label} earlier`}>
                         <ArrowUp size={13} />
                       </button>
-                      <button className="btn btn-ghost btn-sm" style={{ padding: '4px 6px' }} type="button" onClick={() => moveDir(pos, 1)} aria-label="Move down">
+                      <button className="btn btn-ghost btn-sm" style={{ padding: '4px 6px' }} type="button" onClick={() => moveDir(pos, 1)} aria-label={`Move ${ev.label} later`}>
                         <ArrowDown size={13} />
                       </button>
                     </div>
@@ -183,11 +227,26 @@ export function TimelineGame({ mode, dateStr, initialData, onComplete, onNewRoun
               </div>
             ))}
           </div>
-          {mode === 'unlimited' && (
-            <button className="btn btn-gold btn-sm" style={{ marginTop: 10 }} onClick={onNewRound}>
-              <RefreshCw size={14} /> Next Random Timeline
-            </button>
-          )}
+          <div style={{ display: 'flex', gap: 8, justifyContent: 'center', flexWrap: 'wrap', marginTop: 12 }}>
+            {mode === 'daily' && (
+              <>
+                <button className="btn btn-ghost btn-sm" type="button" onClick={copyShare}>
+                  {copied ? <Check size={14} color="#4ade80" /> : <Copy size={14} />}
+                  {copied ? 'Copied Grid!' : 'Share Grid'}
+                </button>
+                {onNextGame && (
+                  <button className="btn btn-gold btn-sm" type="button" onClick={onNextGame}>
+                    Next Game <ArrowRight size={14} />
+                  </button>
+                )}
+              </>
+            )}
+            {mode === 'unlimited' && (
+              <button className="btn btn-gold btn-sm" type="button" onClick={onNewRound}>
+                <RefreshCw size={14} /> Next Random Timeline
+              </button>
+            )}
+          </div>
         </div>
       )}
     </div>

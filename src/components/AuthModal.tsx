@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { X, Zap } from 'lucide-react';
-import { api, setStoredToken } from '../lib/api';
+import { api } from '../lib/api';
 import { loadStreaks } from '../lib/storage';
 import type { PublicUser } from '../lib/types';
 
@@ -22,12 +22,10 @@ export function AuthModal({ onClose, onSuccess }: Props) {
     setBusy(true);
     try {
       const endpoint = mode === 'signup' ? '/api/auth/signup' : '/api/auth/login';
-      const res = await api<{ user: PublicUser; token?: string }>(endpoint, {
+      const res = await api<{ user: PublicUser }>(endpoint, {
         method: 'POST',
         body: JSON.stringify({ username: username.trim(), password }),
       });
-      if (res.token) setStoredToken(res.token);
-      // Sync local guest streaks seamlessly
       const local = loadStreaks();
       if (Object.keys(local).length > 0) {
         await api('/api/streaks/sync', { method: 'POST', body: JSON.stringify({ streaks: local }) }).catch(() => {});
@@ -43,7 +41,7 @@ export function AuthModal({ onClose, onSuccess }: Props) {
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()}>
+      <div className="modal" role="dialog" aria-modal="true" aria-label={mode === 'signup' ? 'Sign Up' : 'Sign In'} onClick={(e) => e.stopPropagation()}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
           <div>
             <h2 style={{ margin: 0, fontFamily: 'var(--font-display)', fontSize: 26, textTransform: 'uppercase' }}>
@@ -53,19 +51,19 @@ export function AuthModal({ onClose, onSuccess }: Props) {
               {mode === 'signup' ? 'No email needed — save your streaks in 5 seconds.' : 'Log in to sync your streaks & brags.'}
             </p>
           </div>
-          <button className="btn btn-ghost btn-sm" type="button" onClick={onClose}><X size={16} /></button>
+          <button className="btn btn-ghost btn-sm" type="button" onClick={onClose} aria-label="Close"><X size={16} /></button>
         </div>
 
         <form onSubmit={submit}>
           <div className="field">
-            <label>Username</label>
-            <input autoFocus value={username} onChange={(e) => setUsername(e.target.value)} placeholder="e.g. IronFan88" required minLength={3} maxLength={24} />
+            <label htmlFor="auth-username">Username</label>
+            <input id="auth-username" autoFocus value={username} onChange={(e) => setUsername(e.target.value)} placeholder="e.g. IronFan88" required minLength={3} maxLength={24} />
           </div>
           <div className="field">
-            <label>Password</label>
-            <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="At least 4 characters" required minLength={4} />
+            <label htmlFor="auth-password">Password</label>
+            <input id="auth-password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="At least 8 characters" required minLength={8} />
           </div>
-          {error && <div style={{ color: '#ff6b70', fontSize: 12, marginBottom: 10 }}>{error}</div>}
+          {error && <div role="alert" style={{ color: '#ff6b70', fontSize: 12, marginBottom: 10 }}>{error}</div>}
           <button className="btn btn-primary" style={{ width: '100%' }} type="submit" disabled={busy}>
             <Zap size={15} /> {busy ? 'Saving...' : mode === 'signup' ? 'Create Account & Sync Streaks' : 'Sign In'}
           </button>

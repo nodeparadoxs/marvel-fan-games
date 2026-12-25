@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Shield, Trash2, Save, Plus, ArrowLeft, Calendar, Film, Users, MessageSquare, Brain, Grid3X3, Clock, MessageSquareQuote } from 'lucide-react';
-import { api, setStoredToken } from '../lib/api';
+import { api } from '../lib/api';
 
 type Tab = 'overview' | 'daily' | 'movies' | 'chars' | 'trivia' | 'quotes' | 'connections' | 'timelines' | 'chat' | 'users';
 
@@ -100,13 +100,24 @@ export function AdminPage({ onBack }: { onBack: () => void }) {
     if (status?.isAdmin && tab === 'daily') loadDaily(editDate);
   }, [status?.isAdmin, tab, editDate]);
 
+  const confirmDelete = async (label: string, endpoint: string) => {
+    if (!window.confirm(`Delete "${label}"? This cannot be undone.`)) return;
+    setMsg('');
+    try {
+      await api(endpoint, { method: 'DELETE' });
+      setMsg(`Deleted "${label}".`);
+      loadAll();
+    } catch (err: any) {
+      setMsg(`Error: ${err.message || 'Delete failed'}`);
+    }
+  };
+
   const submitAuth = async (e: React.FormEvent) => {
     e.preventDefault();
     setAuthErr('');
     try {
       const path = status?.needsSetup ? '/api/admin/setup' : '/api/admin/login';
-      const res = await api<any>(path, { method: 'POST', body: JSON.stringify({ username: username.trim(), password }) });
-      if (res.token) setStoredToken(res.token);
+      await api<any>(path, { method: 'POST', body: JSON.stringify({ username: username.trim(), password }) });
       setUsername(''); setPassword('');
       await checkStatus();
     } catch (err: any) {
@@ -143,7 +154,7 @@ export function AdminPage({ onBack }: { onBack: () => void }) {
             </div>
             <div className="field">
               <label>Admin Password</label>
-              <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} required minLength={status.needsSetup ? 6 : 4} placeholder={status.needsSetup ? 'Minimum 6 characters' : 'Your admin password'} />
+              <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} required minLength={status.needsSetup ? 8 : 8} placeholder={status.needsSetup ? 'Minimum 8 characters' : 'Your admin password'} />
             </div>
             {authErr && <div style={{ color: '#ff6b70', fontSize: 12, marginBottom: 10 }}>{authErr}</div>}
             <button className="btn btn-primary" style={{ width: '100%' }} type="submit">
@@ -270,7 +281,7 @@ export function AdminPage({ onBack }: { onBack: () => void }) {
                         <img src={m.frame2_url} alt="" referrerPolicy="no-referrer" style={{ width: 64, height: 36, objectFit: 'cover', borderRadius: 4 }} />
                       </div>
                     </td>
-                    <td><button className="btn btn-danger btn-sm" onClick={async () => { await api(`/api/admin/movies/${m.id}`, { method: 'DELETE' }); loadAll(); }}><Trash2 size={13} /></button></td>
+                    <td><button className="btn btn-danger btn-sm" onClick={() => confirmDelete(m.title, `/api/admin/movies/${m.id}`)}><Trash2 size={13} /></button></td>
                   </tr>
                 ))}
               </tbody>
@@ -302,7 +313,7 @@ export function AdminPage({ onBack }: { onBack: () => void }) {
                   <tr key={c.id}>
                     <td><img src={c.image_url} alt="" referrerPolicy="no-referrer" style={{ width: 44, height: 44, objectFit: 'cover', borderRadius: 6 }} /></td>
                     <td><strong>{c.name}</strong></td><td>{c.actor}</td><td>{c.team}</td>
-                    <td><button className="btn btn-danger btn-sm" onClick={async () => { await api(`/api/admin/characters/${c.id}`, { method: 'DELETE' }); loadAll(); }}><Trash2 size={13} /></button></td>
+                    <td><button className="btn btn-danger btn-sm" onClick={() => confirmDelete(c.name, `/api/admin/characters/${c.id}`)}><Trash2 size={13} /></button></td>
                   </tr>
                 ))}
               </tbody>
@@ -338,7 +349,7 @@ export function AdminPage({ onBack }: { onBack: () => void }) {
                     <td><span className={`tier-badge tier-${t.tier}`}>{t.tier}</span></td>
                     <td>{t.question}</td>
                     <td>{t.options?.[t.correct_index]}</td>
-                    <td><button className="btn btn-danger btn-sm" onClick={async () => { await api(`/api/admin/trivia/${t.id}`, { method: 'DELETE' }); loadAll(); }}><Trash2 size={13} /></button></td>
+                    <td><button className="btn btn-danger btn-sm" onClick={() => confirmDelete(t.id, `/api/admin/trivia/${t.id}`)}><Trash2 size={13} /></button></td>
                   </tr>
                 ))}
               </tbody>
@@ -372,7 +383,7 @@ export function AdminPage({ onBack }: { onBack: () => void }) {
                   <tr key={q.id}>
                     <td>&ldquo;{q.prefix} <strong>{q.missing_phrase}</strong> {q.suffix}&rdquo;</td>
                     <td>{q.character_name} — {q.source_title}</td>
-                    <td><button className="btn btn-danger btn-sm" onClick={async () => { await api(`/api/admin/quotes/${q.id}`, { method: 'DELETE' }); loadAll(); }}><Trash2 size={13} /></button></td>
+                    <td><button className="btn btn-danger btn-sm" onClick={() => confirmDelete(q.id, `/api/admin/quotes/${q.id}`)}><Trash2 size={13} /></button></td>
                   </tr>
                 ))}
               </tbody>
@@ -389,7 +400,7 @@ export function AdminPage({ onBack }: { onBack: () => void }) {
               <div key={c.id} style={{ padding: 12, borderRadius: 10, background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
                   <strong>{c.title}</strong>
-                  <button className="btn btn-danger btn-sm" onClick={async () => { await api(`/api/admin/connections/${c.id}`, { method: 'DELETE' }); loadAll(); }}><Trash2 size={13} /></button>
+                  <button className="btn btn-danger btn-sm" onClick={() => confirmDelete(c.title, `/api/admin/connections/${c.id}`)}><Trash2 size={13} /></button>
                 </div>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 6, fontSize: 11 }}>
                   {c.groups.map((g: any) => (
@@ -411,8 +422,8 @@ export function AdminPage({ onBack }: { onBack: () => void }) {
             {timelines.map((t) => (
               <div key={t.id} style={{ padding: 12, borderRadius: 10, background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-                  <strong>{t.title}</strong>
-                  <button className="btn btn-danger btn-sm" onClick={async () => { await api(`/api/admin/timelines/${t.id}`, { method: 'DELETE' }); loadAll(); }}><Trash2 size={13} /></button>
+                  <strong>{t.title}</strong> <span className={`tier-badge ${t.orderMode === 'release' ? 'tier-medium' : 'tier-deep'}`} style={{ fontSize: 10, marginLeft: 6 }}>{t.orderMode === 'release' ? 'Release Order' : 'In-Universe Chronology'}</span>
+                  <button className="btn btn-danger btn-sm" onClick={() => confirmDelete(t.title, `/api/admin/timelines/${t.id}`)}><Trash2 size={13} /></button>
                 </div>
                 <ol style={{ margin: 0, paddingLeft: 18, fontSize: 12, color: 'var(--text-muted)' }}>
                   {t.events.map((e: any, i: number) => <li key={i}><strong>{e.year}</strong> — {e.label}</li>)}
@@ -434,7 +445,7 @@ export function AdminPage({ onBack }: { onBack: () => void }) {
                   <td><strong>{m.display_name}</strong>{m.is_brag ? ' 🏆' : ''}</td>
                   <td style={{ whiteSpace: 'pre-wrap' }}>{m.message}</td>
                   <td>{m.puzzle_date}</td>
-                  <td><button className="btn btn-danger btn-sm" onClick={async () => { await api(`/api/admin/chat/${m.id}`, { method: 'DELETE' }); loadAll(); }}><Trash2 size={13} /></button></td>
+                  <td><button className="btn btn-danger btn-sm" onClick={() => confirmDelete(`chat by ${m.display_name}`, `/api/admin/chat/${m.id}`)}><Trash2 size={13} /></button></td>
                 </tr>
               ))}
             </tbody>
@@ -455,7 +466,7 @@ export function AdminPage({ onBack }: { onBack: () => void }) {
                   <td>{u.best_streak}</td>
                   <td>{u.total_plays}</td>
                   <td>{new Date(u.created_at).toLocaleDateString()}</td>
-                  <td>{u.role !== 'admin' && <button className="btn btn-danger btn-sm" onClick={async () => { await api(`/api/admin/users/${u.id}`, { method: 'DELETE' }); loadAll(); }}><Trash2 size={13} /></button>}</td>
+                  <td>{u.role !== 'admin' && <button className="btn btn-danger btn-sm" onClick={() => confirmDelete(u.username, `/api/admin/users/${u.id}`)}><Trash2 size={13} /></button>}</td>
                 </tr>
               ))}
             </tbody>

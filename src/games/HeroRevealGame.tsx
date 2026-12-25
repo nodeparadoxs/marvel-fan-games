@@ -1,11 +1,11 @@
 import React, { useState, useEffect } from 'react';
-import { Eye, ZoomIn, RefreshCw } from 'lucide-react';
+import { Eye, ZoomIn, RefreshCw, Copy, Check, ArrowRight } from 'lucide-react';
 import { AutocompleteInput, type AcOption } from '../components/AutocompleteInput';
 import { api } from '../lib/api';
-import type { CatalogCharacter } from '../lib/types';
-import { loadDailyState, saveDailyState } from '../lib/storage';
+import type { CatalogCharacter, CharFeedback } from '../lib/types';
+import { loadDailyState, saveDailyState, buildGameShareText } from '../lib/storage';
 
-interface GuessItem { id: string; name: string; correct: boolean; }
+interface GuessItem { id: string; name: string; correct: boolean; feedback?: CharFeedback; }
 
 interface HeroState {
   guesses: GuessItem[];
@@ -18,34 +18,40 @@ interface Props {
   variant: 'blur' | 'zoom';
   mode: 'daily' | 'unlimited';
   dateStr: string;
+  dayNumber?: number;
   characters: CatalogCharacter[];
   initialData: { imageUrl: string; focalX?: number; focalY?: number; maxGuesses: number; puzzleId?: string };
-  onComplete?: (res: { status: 'won' | 'lost'; guesses: number; max: number }) => void;
+  restoredState?: HeroState | null;
+  onComplete?: (res: { status: 'won' | 'lost'; guesses: number; max: number }, state: HeroState) => void;
   onNewRound?: () => void;
+  onNextGame?: () => void;
 }
 
 const BLUR_STEPS = [26, 18, 12, 7, 3.5, 1.2, 0];
 const ZOOM_STEPS = [5.0, 3.4, 2.4, 1.7, 1.25, 1.05, 1.0];
 
-export function HeroRevealGame({ variant, mode, dateStr, characters, initialData, onComplete, onNewRound }: Props) {
+export function HeroRevealGame({ variant, mode, dateStr, dayNumber = 1, characters, initialData, restoredState, onComplete, onNewRound, onNextGame }: Props) {
   const maxGuesses = initialData.maxGuesses || 6;
-  const [state, setState] = useState<HeroState>(() => {
+
+  const getInitial = (): HeroState => {
     if (mode === 'daily') {
-      return loadDailyState<HeroState>(dateStr, variant) || { guesses: [], status: 'playing' };
+      return loadDailyState<HeroState>(dateStr, variant) || (restoredState && Array.isArray(restoredState.guesses) ? restoredState : { guesses: [], status: 'playing' });
     }
     return { guesses: [], status: 'playing' };
-  });
+  };
+
+  const [state, setState] = useState<HeroState>(getInitial);
   const [busy, setBusy] = useState(false);
   const [imgErr, setImgErr] = useState(false);
+  const [errMsg, setErrMsg] = useState('');
+  const [copied, setCopied] = useState(false);
 
   useEffect(() => {
-    if (mode === 'daily') {
-      setState(loadDailyState<HeroState>(dateStr, variant) || { guesses: [], status: 'playing' });
-    } else {
-      setState({ guesses: [], status: 'playing' });
-    }
+    setState(getInitial());
     setImgErr(false);
-  }, [variant, mode, dateStr, initialData.imageUrl]);
+    setErrMsg('');
+    setCopied(false);
+  }, [variant, mode, dateStr, initialData.imageUrl, restoredState?.status]);
 
   const wrongCount = state.guesses.filter((g) => !g.correct).length;
   const usedIds = new Set(state.guesses.map((g) => g.id));
@@ -68,13 +74,14 @@ export function HeroRevealGame({ variant, mode, dateStr, characters, initialData
   const handleGuess = async (opt: AcOption) => {
     if (busy || state.status !== 'playing') return;
     setBusy(true);
+    setErrMsg('');
     try {
       const endpoint = mode === 'daily' ? '/api/daily/guess' : '/api/unlimited/guess';
       const payload = mode === 'daily'
         ? { game: variant, date: dateStr, charId: opt.id, wrongCount }
         : { game: variant, puzzleId: initialData.puzzleId, charId: opt.id, wrongCount };
       const res = await api<any>(endpoint, { method: 'POST', body: JSON.stringify(payload) });
-      const nextGuesses = [...state.guesses, { id: opt.id, name: opt.label, correct: res.correct }];
+      const nextGuesses: GuessItem[] = [...state.guesses, { id: opt.id, name: opt.label, correct: res.correct, feedback: res.feedback }];
       const nextStatus: HeroState['status'] = res.correct ? 'won' : res.finished ? 'lost' : 'playing';
       const next: HeroState = {
         guesses: nextGuesses,
@@ -85,11 +92,22 @@ export function HeroRevealGame({ variant, mode, dateStr, characters, initialData
       setState(next);
       if (mode === 'daily') saveDailyState(dateStr, variant, next);
       if (nextStatus !== 'playing' && onComplete) {
-        onComplete({ status: nextStatus, guesses: nextGuesses.length, max: maxGuesses });
+        onComplete({ status: nextStatus, guesses: nextGuesses.length, max: maxGuesses }, next);
       }
+    } catch (e: any) {
+      setErrMsg(e.message || 'Could not check your guess. Please try again.');
     } finally {
       setBusy(false);
     }
+  };
+
+  const copyShare = async () => {
+    const text = buildGameShareText(variant, dayNumber, dateStr, { status: state.status, guesses: state.guesses.length, max: maxGuesses });
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    } catch {}
   };
 
   return (
@@ -102,56 +120,56 @@ export function HeroRevealGame({ variant, mode, dateStr, characters, initialData
           </h2>
           <p className="game-desc">
             {variant === 'blur'
-              ? 'Each wrong guess sharpens the image. Who is the Marvel character or main cast member?'
-              : 'Tightly zoomed in — each wrong guess zooms out further until the full reveal.'}
+              ? 'Each wrong guess reduces the blur and shows team affiliation closeness.'
+              : 'Each wrong guess zooms out farther and shows team affiliation closeness.'}
           </p>
         </div>
         {mode === 'unlimited' && (
-          <button className="btn btn-ghost btn-sm" onClick={onNewRound}>
+          <button className="btn btn-ghost btn-sm" type="button" onClick={onNewRound}>
             <RefreshCw size={14} /> New Hero
           </button>
         )}
       </div>
 
-      <div className="media-frame portrait">
+      <div className="media-frame hero">
         {!imgErr ? (
           <img
             src={initialData.imageUrl}
-            alt="Mystery Marvel character"
-            referrerPolicy="no-referrer"
+            alt={variant === 'blur' ? 'Blurred Marvel character portrait' : 'Zoomed-in Marvel character portrait'}
             style={imgStyle}
             onError={() => setImgErr(true)}
           />
         ) : (
-          <div style={{ height: '100%', display: 'grid', placeItems: 'center', padding: 16, textAlign: 'center', color: 'var(--text-muted)', fontSize: 13 }}>
-            Image host unavailable. {state.clue ? `Clue: ${state.clue}` : ''}
+          <div style={{ height: '100%', display: 'grid', placeItems: 'center', padding: 20, textAlign: 'center', color: 'var(--text-muted)', fontSize: 13 }}>
+            Portrait couldn&apos;t load right now.{state.clue ? ` Clue: ${state.clue}` : ''}
           </div>
         )}
       </div>
 
-      <div style={{ textAlign: 'center', fontSize: 12, color: 'var(--text-muted)', marginBottom: 8 }}>
-        {variant === 'blur'
-          ? (state.status === 'playing' ? `Blur level: ${BLUR_STEPS[stepIdx]}px` : 'Full clarity revealed!')
-          : (state.status === 'playing' ? `Zoom level: ${ZOOM_STEPS[stepIdx].toFixed(1)}×` : 'Full view revealed!')}
-      </div>
-
-      <div className="guess-dots">
+      <div className="guess-dots" aria-label="Guess tracker">
         {Array.from({ length: maxGuesses }).map((_, i) => {
           const g = state.guesses[i];
-          return <div key={i} className={`guess-dot ${g ? (g.correct ? 'win' : 'wrong') : ''}`} />;
+          const cls = g ? (g.correct ? 'win' : 'wrong') : '';
+          return <div key={i} className={`guess-dot ${cls}`} />;
         })}
       </div>
 
       {state.clue && state.status === 'playing' && (
-        <div style={{ maxWidth: 500, margin: '0 auto 10px', textAlign: 'center', fontSize: 12, color: 'var(--gold)' }}>
-          Clue: <strong>{state.clue}</strong>
+        <div style={{ maxWidth: 520, margin: '0 auto 10px', textAlign: 'center', fontSize: 12, color: 'var(--text-muted)' }}>
+          Clue: <span style={{ color: 'var(--gold)', fontWeight: 700 }}>{state.clue}</span>
+        </div>
+      )}
+
+      {errMsg && (
+        <div role="alert" style={{ maxWidth: 520, margin: '0 auto 10px', padding: '8px 12px', borderRadius: 8, background: 'var(--red-soft)', border: '1px solid rgba(230,36,41,0.45)', color: '#ff8a8e', fontSize: 12, textAlign: 'center' }}>
+          {errMsg}
         </div>
       )}
 
       {state.status === 'playing' && (
         <AutocompleteInput
           options={options}
-          placeholder="Search hero or actor (e.g. 'iron', 'spider', 'loki')..."
+          placeholder="Search character or actor..."
           disabled={busy}
           onSelect={handleGuess}
           buttonLabel={busy ? '...' : `Guess (${state.guesses.length + 1}/${maxGuesses})`}
@@ -161,9 +179,18 @@ export function HeroRevealGame({ variant, mode, dateStr, characters, initialData
       {state.guesses.length > 0 && (
         <div className="guess-history">
           {state.guesses.map((g, i) => (
-            <div key={i} className={`guess-pill ${g.correct ? 'win' : ''}`}>
-              <span>{i + 1}. {g.name}</span>
-              <span>{g.correct ? '✓ MATCH' : '✕'}</span>
+            <div key={i} className={`guess-pill ${g.correct ? 'win' : ''}`} style={{ flexDirection: 'column', alignItems: 'stretch', gap: 5 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span>{i + 1}. {g.name}</span>
+                <span>{g.correct ? '✓ MATCH' : '✕'}</span>
+              </div>
+              {!g.correct && g.feedback && (
+                <div className="clue-chips">
+                  <span className={`clue-chip ${g.feedback.teamMatch ? 'exact' : ''}`}>
+                    Team: {g.feedback.team} {g.feedback.teamMatch ? '✓ Same Team!' : '✕'}
+                  </span>
+                </div>
+              )}
             </div>
           ))}
         </div>
@@ -172,15 +199,31 @@ export function HeroRevealGame({ variant, mode, dateStr, characters, initialData
       {state.status !== 'playing' && state.answer && (
         <div className={`result-banner ${state.status === 'won' ? 'win' : 'loss'}`}>
           <div style={{ fontFamily: 'var(--font-display)', fontSize: 26, fontWeight: 800, textTransform: 'uppercase' }}>
-            {state.status === 'won' ? `Got it in ${state.guesses.length}/${maxGuesses}!` : 'Missed!'}
+            {state.status === 'won' ? `Identified in ${state.guesses.length}/${maxGuesses}!` : 'Out of guesses'}
           </div>
-          <div style={{ fontSize: 16, fontWeight: 700, marginTop: 4 }}>{state.answer.name}</div>
-          <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>Played by {state.answer.actor} • {state.answer.team}</div>
-          {mode === 'unlimited' && (
-            <button className="btn btn-gold btn-sm" style={{ marginTop: 12 }} onClick={onNewRound}>
-              <RefreshCw size={14} /> Next Random Hero
-            </button>
-          )}
+          <div style={{ fontSize: 15, fontWeight: 700, marginTop: 4 }}>
+            {state.answer.name} <span style={{ color: 'var(--text-muted)', fontWeight: 500 }}>({state.answer.actor} • {state.answer.team})</span>
+          </div>
+          <div style={{ display: 'flex', gap: 8, justifyContent: 'center', flexWrap: 'wrap', marginTop: 12 }}>
+            {mode === 'daily' && (
+              <>
+                <button className="btn btn-ghost btn-sm" type="button" onClick={copyShare}>
+                  {copied ? <Check size={14} color="#4ade80" /> : <Copy size={14} />}
+                  {copied ? 'Copied Grid!' : 'Share Grid'}
+                </button>
+                {onNextGame && (
+                  <button className="btn btn-gold btn-sm" type="button" onClick={onNextGame}>
+                    Next Game <ArrowRight size={14} />
+                  </button>
+                )}
+              </>
+            )}
+            {mode === 'unlimited' && (
+              <button className="btn btn-gold btn-sm" type="button" onClick={onNewRound}>
+                <RefreshCw size={14} /> Next Random Hero
+              </button>
+            )}
+          </div>
         </div>
       )}
     </div>
