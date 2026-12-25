@@ -105,6 +105,16 @@ export function saveDailySummary(dateStr: string, partial: Partial<DailyResultsS
   } catch { return partial as DailyResultsSummary; }
 }
 
+function blurDots(guesses: number, won: boolean): string {
+  const n = Math.max(1, Math.min(guesses, 12));
+  const squares: string[] = [];
+  for (let i = 1; i <= n; i++) {
+    squares.push(won && (i === guesses || (guesses > 12 && i === n)) ? '🟩' : '🟥');
+  }
+  if (guesses > 12) squares.push('…');
+  return squares.join('');
+}
+
 function rowDots(guesses: number, max: number, won: boolean): string {
   const squares: string[] = [];
   for (let i = 1; i <= max; i++) {
@@ -150,7 +160,7 @@ export function buildBragMessage(dayNumber: number, dateStr: string, summary: Da
     ? `🎬 Frame: ${summary.frame.status === 'won' ? `${summary.frame.guesses}/${summary.frame.max}` : `X/${summary.frame.max}`}`
     : '🎬 Frame: —';
   const blurPart = summary.blur
-    ? `😶‍🌫️ Blurry: ${summary.blur.status === 'won' ? `${summary.blur.guesses}/${summary.blur.max}` : `X/${summary.blur.max}`}`
+    ? `😶‍🌫️ Blurry: ${summary.blur.status === 'won' ? `${summary.blur.guesses} ${summary.blur.guesses === 1 ? 'try' : 'tries'}` : 'gave up'}`
     : '😶‍🌫️ Blurry: —';
   const zoomPart = summary.zoom
     ? `🔍 Zoom: ${summary.zoom.status === 'won' ? `${summary.zoom.guesses}/${summary.zoom.max}` : `X/${summary.zoom.max}`}`

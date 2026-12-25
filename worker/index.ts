@@ -752,13 +752,23 @@ export default {
           if (!char) return err('Character missing', 404);
           const guessId = String(body?.charId || '');
           const guessedChar = guessId ? await env.DB.prepare(`SELECT id, name, team FROM content_characters WHERE id = ?`).bind(guessId).first<any>() : null;
-          const wrongCount = Math.max(0, Math.min(HERO_MAX_GUESSES, Number(body?.wrongCount || 0)));
-          const correct = guessId === char.id;
+          const unlimitedBlur = game === 'blur';
+          const rawWrong = Number(body?.wrongCount || 0);
+          const wrongCount = unlimitedBlur
+            ? Math.max(0, Math.min(1000, Number.isFinite(rawWrong) ? Math.floor(rawWrong) : 0))
+            : Math.max(0, Math.min(HERO_MAX_GUESSES, Number.isFinite(rawWrong) ? rawWrong : 0));
+          const guessIdSafe = guessId;
+          const correct = Boolean(guessIdSafe) && guessIdSafe === char.id;
           const nextWrong = correct ? wrongCount : wrongCount + 1;
-          const finished = correct || nextWrong >= HERO_MAX_GUESSES;
+          // Blurry Hero has unlimited guesses. It only ends on a correct guess, or when the player
+          // explicitly gives up after at least 6 wrong guesses.
+          const gaveUp = unlimitedBlur && body?.giveUp === true && !correct && wrongCount >= 6;
+          const finished = correct || gaveUp || (!unlimitedBlur && nextWrong >= HERO_MAX_GUESSES);
           return json({
             correct,
             finished,
+            lost: finished && !correct,
+            gaveUp,
             feedback: buildCharFeedback(guessedChar, char),
             clue: nextWrong === 3 ? char.team : nextWrong >= 4 ? char.hint : undefined,
             answer: finished ? { id: char.id, name: char.name, actor: char.actor, team: char.team, hint: char.hint } : undefined,
@@ -1031,13 +1041,23 @@ export default {
           if (!char) return err('Character missing', 404);
           const guessId = String(body?.charId || '');
           const guessedChar = guessId ? await env.DB.prepare(`SELECT id, name, team FROM content_characters WHERE id = ?`).bind(guessId).first<any>() : null;
-          const wrongCount = Math.max(0, Math.min(HERO_MAX_GUESSES, Number(body?.wrongCount || 0)));
-          const correct = guessId === char.id;
+          const unlimitedBlur = game === 'blur';
+          const rawWrong = Number(body?.wrongCount || 0);
+          const wrongCount = unlimitedBlur
+            ? Math.max(0, Math.min(1000, Number.isFinite(rawWrong) ? Math.floor(rawWrong) : 0))
+            : Math.max(0, Math.min(HERO_MAX_GUESSES, Number.isFinite(rawWrong) ? rawWrong : 0));
+          const guessIdSafe = guessId;
+          const correct = Boolean(guessIdSafe) && guessIdSafe === char.id;
           const nextWrong = correct ? wrongCount : wrongCount + 1;
-          const finished = correct || nextWrong >= HERO_MAX_GUESSES;
+          // Blurry Hero has unlimited guesses. It only ends on a correct guess, or when the player
+          // explicitly gives up after at least 6 wrong guesses.
+          const gaveUp = unlimitedBlur && body?.giveUp === true && !correct && wrongCount >= 6;
+          const finished = correct || gaveUp || (!unlimitedBlur && nextWrong >= HERO_MAX_GUESSES);
           return json({
             correct,
             finished,
+            lost: finished && !correct,
+            gaveUp,
             feedback: buildCharFeedback(guessedChar, char),
             clue: nextWrong === 3 ? char.team : nextWrong >= 4 ? char.hint : undefined,
             answer: finished ? { id: char.id, name: char.name, actor: char.actor, team: char.team, hint: char.hint } : undefined,

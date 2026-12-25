@@ -4,7 +4,7 @@ A polished, mobile-friendly daily Marvel fan games web app built with **React + 
 
 ## 7 Daily Games (plus Unlimited Mode)
 1. **Frame Guess (Main Game)** — Obscure Marvel movie or Disney+ show frame with searchable autocomplete (e.g., typing `capta` filters to Captain America & Captain Marvel titles). After **5 wrong tries**, a **2nd frame** from the same title unlocks! (7 guesses total)
-2. **Blurry Hero** — Heavily blurred Marvel character/cast image that gets progressively sharper with each wrong guess (6 tries).
+2. **Blurry Hero** — Heavily blurred Marvel character/cast image that gets progressively sharper with each wrong guess. Unlimited guesses; an optional Give Up link appears after 6 wrong guesses.
 3. **Zoomed Hero** — Tightly zoomed-in character/cast image that zooms out with each wrong guess (6 tries).
 4. **MCU Trivia (10)** — Exactly **3 Easy, 3 Medium, 3 Hard, 1 Deep Knowledge** questions every day with tier badges & explanations.
 5. **Finish the Quote (5)** — Complete 5 iconic Marvel quotes per day with source & character reveals.

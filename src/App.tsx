@@ -246,7 +246,11 @@ export default function App() {
   const badgeForGame = (k: GameKey): { text: string; cls: string } => {
     const s = summary[k];
     if (!s) return { text: route === 'daily' ? 'Play' : 'Endless', cls: '' };
-    if (k === 'frame' || k === 'blur' || k === 'zoom') {
+    if (k === 'blur') {
+      const r = s as { status: 'won' | 'lost'; guesses: number; max: number };
+      return { text: r.status === 'won' ? `${r.guesses} ${r.guesses === 1 ? 'try' : 'tries'}` : 'Gave up', cls: r.status };
+    }
+    if (k === 'frame' || k === 'zoom') {
       const r = s as { status: 'won' | 'lost'; guesses: number; max: number };
       return { text: r.status === 'won' ? `${r.guesses}/${r.max}` : `X/${r.max}`, cls: r.status };
     }
