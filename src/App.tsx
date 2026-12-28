@@ -448,7 +448,7 @@ export default function App() {
               <BrandMarkIcon size={24} />
             </div>
             <div className="brand-text">
-              <div className="brand-title">Multiverse <span>Arcade</span></div>
+              <div className="brand-title">Arcade <span>616</span></div>
               <div className="brand-sub">The Daily Gauntlet · Marvel Fan Games</div>
             </div>
           </button>
@@ -514,7 +514,7 @@ export default function App() {
           <section className="gauntlet-banner" aria-label="The Daily Gauntlet">
             <div className="gauntlet-banner-halftone" aria-hidden="true" />
             <div className="gauntlet-banner-copy">
-              <div className="gauntlet-banner-eyebrow">Multiverse Arcade presents</div>
+              <div className="gauntlet-banner-eyebrow">Arcade 616 presents</div>
               <h1 className="gauntlet-banner-title">The Daily <span>Gauntlet</span></h1>
               <p className="gauntlet-banner-tag">7 Marvel fan games · 10 minutes · New every day</p>
               <div className="gauntlet-banner-meta">
@@ -633,8 +633,8 @@ export default function App() {
           )}
 
           {route === 'archive' ? (
-            <section className="card archive-card" aria-label="Past days archive">
-              <h2 className="game-title">Past Days Archive</h2>
+            <section className="card archive-card" aria-label="Cerebro past days archive">
+              <h2 className="game-title">Cerebro Archive</h2>
               <p className="game-desc">
                 Replay any Daily Gauntlet since Day #1 (2026-12-24). Archive days are for fun and
                 bragging rights — they never change your streaks.
@@ -858,7 +858,7 @@ export default function App() {
 
           <footer className="footer">
             <div>
-              <strong>Multiverse Arcade</strong> (formerly Multiverse Arcade) — Unofficial fan-made Marvel trivia &amp; guessing arcade.
+              <strong>Arcade 616</strong> (formerly Assemble Daily) — Unofficial fan-made Marvel trivia &amp; guessing arcade.
               Not affiliated with Marvel Studios or Disney.
             </div>
             <nav className="footer-links" aria-label="About and privacy">

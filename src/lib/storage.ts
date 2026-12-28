@@ -159,7 +159,7 @@ function rowDots(guesses: number, max: number, won: boolean): string {
 }
 
 export function buildGameShareText(game: GameKey, dayNumber: number, dateStr: string, res: any): string {
-  const head = `Multiverse Arcade — Daily Gauntlet #${dayNumber} (${dateStr})`;
+  const head = `Arcade 616 — Daily Gauntlet #${dayNumber} (${dateStr})`;
   if (game === 'frame') {
     const won = res.status === 'won';
     return `${head} — 🎬 Frame: ${won ? `${res.guesses}/${res.max} guesses` : `X/${res.max} guesses`}\n${rowDots(res.guesses, res.max, won)}`;
@@ -211,7 +211,7 @@ export function buildBragMessage(dayNumber: number, dateStr: string, summary: Da
     ? `⏳ Timeline: ${summary.timeline.status === 'won' ? `${summary.timeline.attempts}/4 attempts` : `${summary.timeline.locked}/5 locked`}`
     : '⏳ Timeline: —';
 
-  return `MULTIVERSE ARCADE — DAILY GAUNTLET #${dayNumber} (${dateStr}) • 🔥${overallStreak}\n${framePart} | ${blurPart} | ${boxPart}\n${trvPart} | ${qtePart} | ${conPart} | ${tmlPart}`;
+  return `ARCADE 616 — DAILY GAUNTLET #${dayNumber} (${dateStr}) • 🔥${overallStreak}\n${framePart} | ${blurPart} | ${boxPart}\n${trvPart} | ${qtePart} | ${conPart} | ${tmlPart}`;
 }
 
 /** Preserve an in-progress Unlimited round across tab switches (session only). */

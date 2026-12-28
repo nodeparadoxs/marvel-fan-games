@@ -1,6 +1,6 @@
-# Multiverse Arcade — The Daily Gauntlet
+# Arcade 616 — The Daily Gauntlet
 
-Brand: **Multiverse Arcade** (formerly Assemble Daily). Daily mode: **The Daily Gauntlet**.
+Brand: **Arcade 616** (formerly Assemble Daily; 616 = the main Marvel universe). Daily mode: **The Daily Gauntlet**.
 
 A mobile-first Marvel fan games arcade: **7 games · 10 minutes · new every day**,
 built with **React + TypeScript + Vite** on **Cloudflare Workers + Static Assets + D1**.

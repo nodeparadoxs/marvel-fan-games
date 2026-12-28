@@ -1710,3 +1710,6 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   .header-actions .btn-sm { padding: 6px 7px; font-size: 12px; }
   .header-inner { gap: 4px; padding: 8px 8px; }
 }
+
+/* Arcade 616 brand accent */
+.brand-title span { color: var(--gold); text-shadow: 0 0 14px rgba(245,183,49,0.45); }

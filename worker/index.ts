@@ -848,10 +848,10 @@ async function requireAdmin(request: Request, env: Env): Promise<UserRow | Respo
 // The built frontend for this release is committed under /release because the
 // deploy path available here can update the Worker script but not re-upload static assets.
 const RELEASE_FRONTEND_BASE = 'https://raw.githubusercontent.com/nodeparadoxs/marvel-fan-games/main/release';
-// Must match <meta name="multiverse-build"> in index.html. If the deployed
+// Must match <meta name="arcade-build"> in index.html. If the deployed
 // ASSETS bundle is from an older build (worker-only deploy), the SPA shell
 // is served from the committed release/ copy on GitHub instead.
-const FRONTEND_BUILD = '2026-12-27-multiverse-1';
+const FRONTEND_BUILD = '2026-12-27-arcade616-1';
 
 async function serveReleasedFrontend(request: Request, path: string): Promise<Response | null> {
   // Fallback only: the caller tries the deployed ASSETS bundle first. This
@@ -928,7 +928,7 @@ export default {
         if (!known) {
           const isFile = /\.[a-z0-9]+$/i.test(path);
           return new Response(
-            isFile ? 'Not found\n' : `<!doctype html><title>Not found — Multiverse Arcade</title><body style="font-family:system-ui;background:#0b0d14;color:#f3f5fa;padding:40px"><h1>That page is in another universe.</h1><p><a style="color:#f5b731" href="/">Play The Daily Gauntlet</a> · <a style="color:#f5b731" href="/archive">Past days archive</a></p></body>`,
+            isFile ? 'Not found\n' : `<!doctype html><title>Not found — Arcade 616</title><body style="font-family:system-ui;background:#0b0d14;color:#f3f5fa;padding:40px"><h1>That page is in another universe.</h1><p><a style="color:#f5b731" href="/">Play The Daily Gauntlet</a> · <a style="color:#f5b731" href="/archive">Past days archive</a></p></body>`,
             { status: 404, headers: { 'Content-Type': isFile ? 'text/plain; charset=utf-8' : 'text/html; charset=utf-8', ...SECURITY_HEADERS } },
           );
         }
