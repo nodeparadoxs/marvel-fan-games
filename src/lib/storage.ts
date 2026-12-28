@@ -1,9 +1,20 @@
 import type { GameKey, StreakEntry, DailyResultsSummary } from './types';
+import { GAME_KEYS } from './types';
 
 const STREAKS_KEY = 'assemble_daily_streaks_v1';
 const DAILY_STATE_KEY = 'assemble_daily_state_v1';
 const SUMMARY_KEY = 'assemble_daily_summary_v1';
 const DIST_KEY = 'assemble_daily_dist_v1';
+
+/** Day #1 of the Daily Gauntlet. Single source of truth so the banner, share text and completion card can never disagree after a reload. */
+export const SCHEDULE_START = '2026-12-24';
+
+export function dayNumberForDate(dateStr: string): number {
+  const start = new Date(SCHEDULE_START + 'T00:00:00Z').getTime();
+  const cur = new Date(dateStr + 'T00:00:00Z').getTime();
+  if (!Number.isFinite(cur)) return 1;
+  return Math.max(1, Math.floor((cur - start) / 86400_000) + 1);
+}
 
 export function getLocalToday(): string {
   const d = new Date();
@@ -59,12 +70,34 @@ export function recordLocalStreak(key: GameKey | 'overall', dateStr: string, won
   return map;
 }
 
+/**
+ * Overall Daily definition (shown in Help/Stats):
+ * a Gauntlet day is "played" once all 7 games are finished, and "won"
+ * when at least 4 of the 7 games were won. The overall streak counts
+ * consecutive Gauntlet-win days. This replaces the old "≥1 win = day won,
+ * played only counted on wins" rule that always showed Win % 100.
+ */
+export const GAUNTLET_WIN_THRESHOLD = 4;
+
+export function gauntletWins(summary: DailyResultsSummary): number {
+  return GAME_KEYS.filter((k) => summary[k]?.status === 'won').length;
+}
+
+export function gauntletComplete(summary: DailyResultsSummary): boolean {
+  return GAME_KEYS.every((k) => Boolean(summary[k]));
+}
+
+export function recordOverallGauntlet(dateStr: string, summary: DailyResultsSummary): Record<string, StreakEntry> | null {
+  if (!gauntletComplete(summary)) return null;
+  return recordLocalStreak('overall', dateStr, gauntletWins(summary) >= GAUNTLET_WIN_THRESHOLD);
+}
+
 export function loadGuessDist(): Record<string, number> {
   try { return JSON.parse(localStorage.getItem(DIST_KEY) || '{}'); } catch { return {}; }
 }
 
 export function recordGuessDist(game: GameKey, won: boolean, bucket: number) {
-  if (game !== 'frame' && game !== 'blur' && game !== 'zoom') return;
+  if (game !== 'frame' && game !== 'blur') return;
   try {
     const dist = loadGuessDist();
     const k = won ? `${game}:${bucket}` : `${game}:X`;
@@ -105,14 +138,14 @@ export function saveDailySummary(dateStr: string, partial: Partial<DailyResultsS
   } catch { return partial as DailyResultsSummary; }
 }
 
-function blurDots(guesses: number, won: boolean): string {
-  const n = Math.max(1, Math.min(guesses, 12));
-  const squares: string[] = [];
-  for (let i = 1; i <= n; i++) {
-    squares.push(won && (i === guesses || (guesses > 12 && i === n)) ? '🟩' : '🟥');
+/** Confirm before discarding an unfinished Unlimited/Bonus round. Returns true if it is safe to start a new round. */
+export function confirmDiscardRound(inProgress: boolean, label = 'round'): boolean {
+  if (!inProgress) return true;
+  try {
+    return window.confirm(`Start a new ${label}? Your unfinished ${label} will be discarded.`);
+  } catch {
+    return true;
   }
-  if (guesses > 12) squares.push('…');
-  return squares.join('');
 }
 
 function rowDots(guesses: number, max: number, won: boolean): string {
@@ -126,18 +159,20 @@ function rowDots(guesses: number, max: number, won: boolean): string {
 }
 
 export function buildGameShareText(game: GameKey, dayNumber: number, dateStr: string, res: any): string {
-  const head = `Assemble Daily #${dayNumber} (${dateStr})`;
+  const head = `Multiverse Arcade — Daily Gauntlet #${dayNumber} (${dateStr})`;
   if (game === 'frame') {
     const won = res.status === 'won';
-    return `${head} — 🎬 Frame: ${won ? `${res.guesses}/${res.max}` : `X/${res.max}`}\n${rowDots(res.guesses, res.max, won)}`;
+    return `${head} — 🎬 Frame: ${won ? `${res.guesses}/${res.max} guesses` : `X/${res.max} guesses`}\n${rowDots(res.guesses, res.max, won)}`;
   }
   if (game === 'blur') {
+    // Unlimited guesses; 6 is par. Dots cap at par, count is exact.
     const won = res.status === 'won';
-    return `${head} — 😶‍🌫️ Blurry: ${won ? `${res.guesses}/${res.max}` : `X/${res.max}`}\n${rowDots(res.guesses, res.max, won)}`;
+    const par = res.max || 6;
+    return `${head} — 😶‍🌫️ Blurry: ${won ? `${res.guesses} guess${res.guesses === 1 ? '' : 'es'} (par ${par})` : `gave up after ${res.guesses} guesses (par ${par})`}\n${rowDots(Math.min(res.guesses, par), par, won)}`;
   }
-  if (game === 'zoom') {
-    const won = res.status === 'won';
-    return `${head} — 🔍 Zoom: ${won ? `${res.guesses}/${res.max}` : `X/${res.max}`}\n${rowDots(res.guesses, res.max, won)}`;
+  if (game === 'boxoffice') {
+    const grid = Array.from({ length: res.max }, (_, i) => (i < res.score ? '🟩' : '🟥')).join('');
+    return `${head} — 💰 Box Office Duel: ${res.score}/${res.max} duels\n${grid}`;
   }
   if (game === 'trivia') {
     const grid = Array.from({ length: res.max }, (_, i) => (i < res.score ? '🟩' : '🟥')).join('');
@@ -148,11 +183,13 @@ export function buildGameShareText(game: GameKey, dayNumber: number, dateStr: st
     return `${head} — 💬 Quotes: ${res.score}/${res.max}\n${grid}`;
   }
   if (game === 'connections') {
-    const grid = '🟦'.repeat(res.solved) + '⬛'.repeat(Math.max(0, 4 - res.solved));
-    return `${head} — 🧩 4×4: ${res.status === 'won' ? `✓ (${res.mistakes} mistakes)` : `${res.solved}/4`}\n${grid}`;
+    // Only groups the player actually solved count — never the revealed board.
+    const solved = Math.max(0, Math.min(4, Number(res.solved) || 0));
+    const grid = '🟦'.repeat(solved) + '⬛'.repeat(4 - solved);
+    return `${head} — 🧩 4×4: ${solved}/4 groups${res.status === 'won' ? ` ✓ (${res.mistakes} mistakes)` : ''}\n${grid}`;
   }
   const grid = '🟩'.repeat(res.locked) + '🟥'.repeat(Math.max(0, 5 - res.locked));
-  return `${head} — ⏳ Timeline: ${res.status === 'won' ? `${res.attempts}/4` : `${res.locked}/5 locked`}\n${grid}`;
+  return `${head} — ⏳ Timeline: ${res.status === 'won' ? `${res.attempts}/4 attempts` : `${res.locked}/5 locked`}\n${grid}`;
 }
 
 export function buildBragMessage(dayNumber: number, dateStr: string, summary: DailyResultsSummary, overallStreak: number): string {
@@ -160,19 +197,35 @@ export function buildBragMessage(dayNumber: number, dateStr: string, summary: Da
     ? `🎬 Frame: ${summary.frame.status === 'won' ? `${summary.frame.guesses}/${summary.frame.max}` : `X/${summary.frame.max}`}`
     : '🎬 Frame: —';
   const blurPart = summary.blur
-    ? `😶‍🌫️ Blurry: ${summary.blur.status === 'won' ? `${summary.blur.guesses} ${summary.blur.guesses === 1 ? 'try' : 'tries'}` : 'gave up'}`
+    ? `😶‍🌫️ Blurry: ${summary.blur.status === 'won' ? `${summary.blur.guesses} tries` : 'gave up'}`
     : '😶‍🌫️ Blurry: —';
-  const zoomPart = summary.zoom
-    ? `🔍 Zoom: ${summary.zoom.status === 'won' ? `${summary.zoom.guesses}/${summary.zoom.max}` : `X/${summary.zoom.max}`}`
-    : '🔍 Zoom: —';
+  const boxPart = summary.boxoffice
+    ? `💰 Box Office: ${summary.boxoffice.score}/${summary.boxoffice.max}`
+    : '💰 Box Office: —';
   const trvPart = summary.trivia ? `🧠 Trivia: ${summary.trivia.score}/${summary.trivia.max}` : '🧠 Trivia: —';
   const qtePart = summary.quote ? `💬 Quote: ${summary.quote.score}/${summary.quote.max}` : '💬 Quote: —';
   const conPart = summary.connections
-    ? `🧩 4×4: ${summary.connections.status === 'won' ? `✓(${summary.connections.mistakes}m)` : `${summary.connections.solved}/4`}`
+    ? `🧩 4×4: ${summary.connections.solved}/4 groups${summary.connections.status === 'won' ? ` ✓(${summary.connections.mistakes}m)` : ''}`
     : '🧩 4×4: —';
   const tmlPart = summary.timeline
-    ? `⏳ Timeline: ${summary.timeline.status === 'won' ? `${summary.timeline.attempts}/4` : `${summary.timeline.locked}/5`}`
+    ? `⏳ Timeline: ${summary.timeline.status === 'won' ? `${summary.timeline.attempts}/4 attempts` : `${summary.timeline.locked}/5 locked`}`
     : '⏳ Timeline: —';
 
-  return `ASSEMBLE DAILY #${dayNumber} (${dateStr}) • 🔥${overallStreak}\n${framePart} | ${blurPart} | ${zoomPart}\n${trvPart} | ${qtePart} | ${conPart} | ${tmlPart}`;
+  return `MULTIVERSE ARCADE — DAILY GAUNTLET #${dayNumber} (${dateStr}) • 🔥${overallStreak}\n${framePart} | ${blurPart} | ${boxPart}\n${trvPart} | ${qtePart} | ${conPart} | ${tmlPart}`;
+}
+
+/** Preserve an in-progress Unlimited round across tab switches (session only). */
+export function loadUnlimitedState<T>(game: string, roundKey: string): T | null {
+  if (!roundKey) return null;
+  try {
+    const raw = sessionStorage.getItem(`assemble_unlimited_${game}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && parsed.roundKey === roundKey ? (parsed.state as T) : null;
+  } catch { return null; }
+}
+
+export function saveUnlimitedState(game: string, roundKey: string, state: unknown) {
+  if (!roundKey) return;
+  try { sessionStorage.setItem(`assemble_unlimited_${game}`, JSON.stringify({ roundKey, state })); } catch {}
 }

@@ -1,10 +1,10 @@
 import React, { useState, useEffect } from 'react';
-import { BlurIcon, ZoomIcon, ResetIcon, CopyIcon, CheckBadgeIcon, type GameMeta } from '../components/Icons';
+import { BlurIcon, ResetIcon, CopyIcon, CheckBadgeIcon, type GameMeta } from '../components/Icons';
 import { NextGameButton } from '../components/GameFlow';
 import { AutocompleteInput, type AcOption } from '../components/AutocompleteInput';
 import { api } from '../lib/api';
 import type { CatalogCharacter, CharFeedback } from '../lib/types';
-import { loadDailyState, saveDailyState, buildGameShareText } from '../lib/storage';
+import { loadDailyState, saveDailyState, buildGameShareText, confirmDiscardRound, loadUnlimitedState, saveUnlimitedState } from '../lib/storage';
 
 interface GuessItem { id: string; name: string; correct: boolean; feedback?: CharFeedback; }
 
@@ -14,15 +14,17 @@ interface HeroState {
   clue?: string;
   gaveUp?: boolean;
   answer?: { id: string; name: string; actor: string; team: string; hint: string };
+  clearImageUrl?: string;
+  stateToken?: string;
 }
 
 interface Props {
-  variant: 'blur' | 'zoom';
+  variant?: 'blur';
   mode: 'daily' | 'unlimited';
   dateStr: string;
   dayNumber?: number;
   characters: CatalogCharacter[];
-  initialData: { imageUrl: string; focalX?: number; focalY?: number; maxGuesses: number; puzzleId?: string };
+  initialData: { imageUrl: string; maxGuesses: number; parGuesses?: number; puzzleId?: string; stateToken?: string; teamClue?: string };
   restoredState?: HeroState | null;
   onComplete?: (res: { status: 'won' | 'lost'; guesses: number; max: number }, state: HeroState) => void;
   onNewRound?: () => void;
@@ -32,27 +34,25 @@ interface Props {
   onBragFull?: () => void;
 }
 
-const BLUR_STEPS = [26, 18, 12, 7, 3.5, 1.2, 0];
-const ZOOM_STEPS = [5.0, 3.4, 2.4, 1.7, 1.25, 1.05, 1.0];
+// The server already serves a downscaled, pre-blurred portrait (the clear
+// original never reaches the browser during play). These CSS steps add the
+// progression on top; the first level is guessable from shape/colors/team.
+const BLUR_STEPS = [8, 5.5, 3.5, 2, 1, 0.4, 0];
+const GIVE_UP_AFTER = 6;
 
-export function HeroRevealGame({ variant, mode, dateStr, dayNumber = 1, characters, initialData, restoredState, onComplete, onNewRound, onNextGame, nextGame, allDone, onBragFull }: Props) {
-  const unlimited = variant === 'blur';
-  const maxGuesses = initialData.maxGuesses || 6;
-
-  const reopenOldBlurLoss = (st: HeroState): HeroState => {
-    // Blurry Hero used to end after 6 wrong guesses. Reopen those old losses so the player can keep guessing.
-    if (unlimited && st.status === 'lost' && !st.gaveUp) {
-      return { ...st, status: 'playing', answer: undefined };
-    }
-    return st;
-  };
+export function HeroRevealGame({ mode, dateStr, dayNumber = 1, characters, initialData, restoredState, onComplete, onNewRound, onNextGame, nextGame, allDone, onBragFull }: Props) {
+  const parGuesses = initialData.parGuesses || initialData.maxGuesses || 6;
+  const roundKey = initialData.stateToken || initialData.puzzleId || '';
 
   const getInitial = (): HeroState => {
     if (mode === 'daily') {
-      const saved = loadDailyState<HeroState>(dateStr, variant) || (restoredState && Array.isArray(restoredState.guesses) ? restoredState : { guesses: [], status: 'playing' });
-      return reopenOldBlurLoss(saved);
+      const saved = loadDailyState<HeroState>(dateStr, 'blur') || (restoredState && Array.isArray(restoredState.guesses) ? restoredState : null);
+      if (saved && (saved.stateToken || saved.status !== 'playing' || saved.guesses.length === 0)) {
+        return { ...saved, stateToken: saved.stateToken || initialData.stateToken };
+      }
+      return { guesses: [], status: 'playing', stateToken: initialData.stateToken };
     }
-    return { guesses: [], status: 'playing' };
+    return loadUnlimitedState<HeroState>('blur', roundKey) || { guesses: [], status: 'playing', stateToken: roundKey };
   };
 
   const [state, setState] = useState<HeroState>(getInitial);
@@ -66,29 +66,21 @@ export function HeroRevealGame({ variant, mode, dateStr, dayNumber = 1, characte
     setImgErr(false);
     setErrMsg('');
     setCopied(false);
-  }, [variant, mode, dateStr, initialData.imageUrl, restoredState?.status]);
+  }, [mode, dateStr, initialData.imageUrl, restoredState?.status]);
+
+  useEffect(() => { if (mode === 'unlimited') saveUnlimitedState('blur', roundKey, state); }, [mode, roundKey, state]);
 
   const wrongCount = state.guesses.filter((g) => !g.correct).length;
   const usedIds = new Set(state.guesses.map((g) => g.id));
   const options: AcOption[] = characters
     .filter((c) => !usedIds.has(c.id))
-    .map((c) => ({ id: c.id, label: c.name, meta: c.actor }));
+    .map((c) => ({ id: c.id, label: c.name, meta: c.actor, search: `${c.aliases || ''}, ${c.name}, ${c.actor}, ${c.team}` }));
 
-  const stepIdx = state.status !== 'playing'
-    ? 6
-    : unlimited
-      ? Math.min(wrongCount, 6)
-      : Math.min(wrongCount, 5);
-  const imgStyle: React.CSSProperties =
-    variant === 'blur'
-      ? {
-          filter: `blur(${BLUR_STEPS[stepIdx]}px)`,
-          transform: stepIdx < 6 ? 'scale(1.12)' : 'scale(1)',
-        }
-      : {
-          transformOrigin: `${initialData.focalX ?? 50}% ${initialData.focalY ?? 28}%`,
-          transform: `scale(${ZOOM_STEPS[stepIdx]})`,
-        };
+  const stepIdx = state.status !== 'playing' ? 6 : Math.min(wrongCount, 6);
+  const imgStyle: React.CSSProperties = {
+    filter: state.status !== 'playing' && state.clearImageUrl ? 'none' : `blur(${BLUR_STEPS[stepIdx]}px)`,
+    transform: stepIdx < 6 ? 'scale(1.08)' : 'scale(1)',
+  };
 
   const handleGuess = async (opt: AcOption) => {
     if (busy || state.status !== 'playing') return;
@@ -97,21 +89,23 @@ export function HeroRevealGame({ variant, mode, dateStr, dayNumber = 1, characte
     try {
       const endpoint = mode === 'daily' ? '/api/daily/guess' : '/api/unlimited/guess';
       const payload = mode === 'daily'
-        ? { game: variant, date: dateStr, charId: opt.id, wrongCount }
-        : { game: variant, puzzleId: initialData.puzzleId, charId: opt.id, wrongCount };
+        ? { game: 'blur', date: dateStr, charId: opt.id, stateToken: state.stateToken }
+        : { game: 'blur', puzzleId: state.stateToken, stateToken: state.stateToken, charId: opt.id };
       const res = await api<any>(endpoint, { method: 'POST', body: JSON.stringify(payload) });
       const nextGuesses: GuessItem[] = [...state.guesses, { id: opt.id, name: opt.label, correct: res.correct, feedback: res.feedback }];
-      const nextStatus: HeroState['status'] = res.correct ? 'won' : (!unlimited && res.finished) ? 'lost' : 'playing';
+      const nextStatus: HeroState['status'] = res.correct ? 'won' : res.finished ? 'lost' : 'playing';
       const next: HeroState = {
         guesses: nextGuesses,
         status: nextStatus,
         clue: res.clue || state.clue,
         answer: res.answer || state.answer,
+        clearImageUrl: res.clearImageUrl || state.clearImageUrl,
+        stateToken: res.stateToken || state.stateToken,
       };
       setState(next);
-      if (mode === 'daily') saveDailyState(dateStr, variant, next);
+      if (mode === 'daily') saveDailyState(dateStr, 'blur', next);
       if (nextStatus !== 'playing' && onComplete) {
-        onComplete({ status: nextStatus, guesses: nextGuesses.length, max: maxGuesses }, next);
+        onComplete({ status: nextStatus, guesses: nextGuesses.length, max: parGuesses }, next);
       }
     } catch (e: any) {
       setErrMsg(e.message || 'Could not check your guess. Please try again.');
@@ -121,15 +115,15 @@ export function HeroRevealGame({ variant, mode, dateStr, dayNumber = 1, characte
   };
 
   const handleGiveUp = async () => {
-    if (!unlimited || busy || state.status !== 'playing' || wrongCount < 6) return;
+    if (busy || state.status !== 'playing' || wrongCount < GIVE_UP_AFTER) return;
     if (!window.confirm('Give up and reveal the hero?')) return;
     setBusy(true);
     setErrMsg('');
     try {
       const endpoint = mode === 'daily' ? '/api/daily/guess' : '/api/unlimited/guess';
       const payload = mode === 'daily'
-        ? { game: variant, date: dateStr, charId: '', wrongCount, giveUp: true }
-        : { game: variant, puzzleId: initialData.puzzleId, charId: '', wrongCount, giveUp: true };
+        ? { game: 'blur', date: dateStr, giveUp: true, stateToken: state.stateToken }
+        : { game: 'blur', puzzleId: state.stateToken, stateToken: state.stateToken, giveUp: true };
       const res = await api<any>(endpoint, { method: 'POST', body: JSON.stringify(payload) });
       if (!res.answer) throw new Error('Could not reveal the hero. Keep guessing!');
       const next: HeroState = {
@@ -138,10 +132,11 @@ export function HeroRevealGame({ variant, mode, dateStr, dayNumber = 1, characte
         gaveUp: true,
         clue: res.clue || state.clue,
         answer: res.answer,
+        stateToken: res.stateToken || state.stateToken,
       };
       setState(next);
-      if (mode === 'daily') saveDailyState(dateStr, variant, next);
-      if (onComplete) onComplete({ status: 'lost', guesses: state.guesses.length, max: state.guesses.length }, next);
+      if (mode === 'daily') saveDailyState(dateStr, 'blur', next);
+      if (onComplete) onComplete({ status: 'lost', guesses: state.guesses.length, max: parGuesses }, next);
     } catch (e: any) {
       setErrMsg(e.message || 'Could not give up right now. Please try again.');
     } finally {
@@ -150,7 +145,7 @@ export function HeroRevealGame({ variant, mode, dateStr, dayNumber = 1, characte
   };
 
   const copyShare = async () => {
-    const text = buildGameShareText(variant, dayNumber, dateStr, { status: state.status, guesses: state.guesses.length, max: maxGuesses });
+    const text = buildGameShareText('blur', dayNumber, dateStr, { status: state.status, guesses: state.guesses.length, max: parGuesses });
     try {
       await navigator.clipboard.writeText(text);
       setCopied(true);
@@ -159,21 +154,19 @@ export function HeroRevealGame({ variant, mode, dateStr, dayNumber = 1, characte
   };
 
   return (
-    <div className="card game-card" style={{ '--game-accent': variant === 'blur' ? '#f5b731' : '#3b82f6', '--game-accent-soft': variant === 'blur' ? 'rgba(245, 183, 49, 0.16)' : 'rgba(59, 130, 246, 0.16)' } as React.CSSProperties}>
+    <div className="card game-card" style={{ '--game-accent': '#f5b731', '--game-accent-soft': 'rgba(245, 183, 49, 0.16)' } as React.CSSProperties}>
       <div className="game-header">
         <div>
           <h2 className="game-title game-title-row">
-            <span className="game-title-icon">{variant === 'blur' ? <BlurIcon size={22} accent="#f5b731" /> : <ZoomIcon size={22} accent="#3b82f6" />}</span>
-            {variant === 'blur' ? 'Blurry Hero' : 'Zoomed Hero'}
+            <span className="game-title-icon"><BlurIcon size={22} accent="#f5b731" /></span>
+            Blurry Hero
           </h2>
           <p className="game-desc">
-            {variant === 'blur'
-              ? 'Unlimited guesses. Each wrong guess reduces the blur and shows team affiliation closeness.'
-              : 'Each wrong guess zooms out farther and shows team affiliation closeness.'}
+            Name the hero through the blur. <strong>Unlimited guesses</strong> (par {parGuesses}) — each miss sharpens the portrait, the team clue is up front, and give-up unlocks after {GIVE_UP_AFTER} misses.
           </p>
         </div>
         {mode === 'unlimited' && (
-          <button className="btn btn-ghost btn-sm" type="button" onClick={onNewRound}>
+          <button className="btn btn-ghost btn-sm" type="button" onClick={() => { if (confirmDiscardRound(state.status === 'playing' && state.guesses.length > 0, 'Blurry Hero round')) onNewRound?.(); }}>
             <ResetIcon size={14} /> New Hero
           </button>
         )}
@@ -182,8 +175,8 @@ export function HeroRevealGame({ variant, mode, dateStr, dayNumber = 1, characte
       <div className="media-frame hero">
         {!imgErr ? (
           <img
-            src={initialData.imageUrl}
-            alt={variant === 'blur' ? 'Blurred Marvel character portrait' : 'Zoomed-in Marvel character portrait'}
+            src={state.status !== 'playing' && state.clearImageUrl ? state.clearImageUrl : initialData.imageUrl}
+            alt="Blurred Marvel character portrait"
             style={imgStyle}
             onError={() => setImgErr(true)}
           />
@@ -194,21 +187,20 @@ export function HeroRevealGame({ variant, mode, dateStr, dayNumber = 1, characte
         )}
       </div>
 
-      {unlimited ? (
-        <div className="guess-dots" aria-label="Guess tracker" style={{ justifyContent: 'center', fontSize: 13, color: 'var(--text-muted)', fontWeight: 700 }}>
-          {state.status === 'playing'
-            ? `Guess #${state.guesses.length + 1} • Unlimited guesses`
-            : state.status === 'won'
-              ? `Solved in ${state.guesses.length} ${state.guesses.length === 1 ? 'try' : 'tries'}`
-              : `Gave up after ${state.guesses.length} ${state.guesses.length === 1 ? 'try' : 'tries'}`}
-        </div>
-      ) : (
-        <div className="guess-dots" aria-label="Guess tracker">
-          {Array.from({ length: maxGuesses }).map((_, i) => {
-            const g = state.guesses[i];
-            const cls = g ? (g.correct ? 'win' : 'wrong') : '';
-            return <div key={i} className={`guess-dot ${cls}`} />;
-          })}
+      <div className="guess-dots" role="img" aria-label={state.status === 'playing' ? `Guess ${state.guesses.length + 1}, par ${parGuesses}, unlimited guesses` : `Finished in ${state.guesses.length} guesses, par ${parGuesses}`}>
+        {Array.from({ length: Math.max(parGuesses, Math.min(state.guesses.length, 12)) }).map((_, i) => {
+          const g = state.guesses[i];
+          const cls = g ? (g.correct ? 'win' : 'wrong') : '';
+          return <div key={i} className={`guess-dot ${cls}`} title={i < parGuesses ? `Guess ${i + 1} of par ${parGuesses}` : `Guess ${i + 1} (past par)`} />;
+        })}
+      </div>
+      <div style={{ textAlign: 'center', fontSize: 12, color: 'var(--text-muted)', marginBottom: 8 }}>
+        {state.guesses.length} {state.guesses.length === 1 ? 'try' : 'tries'} · par {parGuesses} · unlimited guesses
+      </div>
+      {initialData.teamClue && state.status === 'playing' && (
+        <div style={{ maxWidth: 520, margin: '0 auto 10px', textAlign: 'center', fontSize: 12, color: 'var(--text-muted)' }}>
+          Team clue: <span style={{ color: 'var(--gold)', fontWeight: 700 }}>{initialData.teamClue}</span>
+          {wrongCount < 2 ? ' • Hint unlocks after 2 wrong guesses' : ''}
         </div>
       )}
 
@@ -230,11 +222,12 @@ export function HeroRevealGame({ variant, mode, dateStr, dayNumber = 1, characte
           placeholder="Search character or actor..."
           disabled={busy}
           onSelect={handleGuess}
-          buttonLabel={busy ? '...' : unlimited ? `Guess #${state.guesses.length + 1}` : `Guess (${state.guesses.length + 1}/${maxGuesses})`}
+          noun="hero"
+          buttonLabel={busy ? '…' : `Guess ${state.guesses.length + 1}`}
         />
       )}
 
-      {unlimited && state.status === 'playing' && wrongCount >= 6 && (
+      {state.status === 'playing' && wrongCount >= GIVE_UP_AFTER && (
         <div style={{ textAlign: 'center', marginTop: 10 }}>
           <button
             type="button"
@@ -271,10 +264,8 @@ export function HeroRevealGame({ variant, mode, dateStr, dayNumber = 1, characte
         <div className={`result-banner ${state.status === 'won' ? 'win' : 'loss'}`}>
           <div style={{ fontFamily: 'var(--font-display)', fontSize: 26, fontWeight: 800, textTransform: 'uppercase' }}>
             {state.status === 'won'
-              ? (unlimited
-                ? `Identified in ${state.guesses.length} ${state.guesses.length === 1 ? 'try' : 'tries'}!`
-                : `Identified in ${state.guesses.length}/${maxGuesses}!`)
-              : (unlimited ? 'Gave up' : 'Out of guesses')}
+              ? `Identified in ${state.guesses.length} guess${state.guesses.length === 1 ? '' : 'es'} (par ${parGuesses})!`
+              : `Gave up after ${state.guesses.length} guesses`}
           </div>
           <div style={{ fontSize: 15, fontWeight: 700, marginTop: 4 }}>
             {state.answer.name} <span style={{ color: 'var(--text-muted)', fontWeight: 500 }}>({state.answer.actor} • {state.answer.team})</span>

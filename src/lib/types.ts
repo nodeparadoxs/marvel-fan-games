@@ -1,4 +1,7 @@
-export type GameKey = 'frame' | 'blur' | 'zoom' | 'trivia' | 'quote' | 'connections' | 'timeline';
+export type GameKey = 'frame' | 'blur' | 'boxoffice' | 'trivia' | 'quote' | 'connections' | 'timeline';
+export type BonusKey = 'whosaid' | 'emoji' | 'casting';
+
+export const GAME_KEYS: GameKey[] = ['frame', 'blur', 'boxoffice', 'trivia', 'quote', 'connections', 'timeline'];
 
 export interface PublicUser {
   id: string;
@@ -20,6 +23,7 @@ export interface CatalogCharacter {
   name: string;
   actor: string;
   team: string;
+  aliases?: string;
 }
 
 export interface StreakEntry {
@@ -47,6 +51,8 @@ export interface CharFeedback {
 export interface DailyResultsSummary {
   frame?: { status: 'won' | 'lost'; guesses: number; max: number };
   blur?: { status: 'won' | 'lost'; guesses: number; max: number };
+  boxoffice?: { status: 'won' | 'lost'; score: number; max: number };
+  /** Legacy Zoomed Hero result from before Box Office Duel replaced it. Kept so old saves don't crash; never counted in the Gauntlet. */
   zoom?: { status: 'won' | 'lost'; guesses: number; max: number };
   trivia?: { status: 'won' | 'lost'; score: number; max: number };
   quote?: { status: 'won' | 'lost'; score: number; max: number };
@@ -78,16 +84,21 @@ export interface DailyProgressEntry {
   maxScore: number;
 }
 
+export interface BoxOfficeFilm { id: string; title: string; year: number }
+export interface BoxOfficeMatchup { a: BoxOfficeFilm; b: BoxOfficeFilm }
+
 export interface DailyPayload {
   date: string;
   dayNumber: number;
   isOverride: boolean;
-  frame: { frame1Url: string; maxGuesses: number; bonusAfterWrong: number } | null;
-  blur: { imageUrl: string; maxGuesses: number } | null;
-  zoom: { imageUrl: string; focalX: number; focalY: number; maxGuesses: number } | null;
+  frame: { frame1Url: string; maxGuesses: number; bonusAfterWrong: number; stateToken: string } | null;
+  blur: { imageUrl: string; maxGuesses: number; parGuesses?: number; teamClue?: string; stateToken: string } | null;
+  boxoffice: { matchups: BoxOfficeMatchup[]; max: number; stateToken: string } | null;
   trivia: Array<{ id: string; tier: 'easy' | 'medium' | 'hard' | 'deep'; question: string; options: string[]; franchise: string }>;
+  triviaStateToken: string;
   quotes: Array<{ id: string; prefix: string; suffix: string; options: string[] }>;
-  connections: { id: string; title: string; tiles: string[]; maxMistakes: number } | null;
-  timeline: { id: string; title: string; orderMode: 'chronological' | 'release'; events: Array<{ id: string; label: string }>; maxAttempts: number } | null;
+  quoteStateToken: string;
+  connections: { id: string; title: string; tiles: string[]; maxMistakes: number; stateToken: string } | null;
+  timeline: { id: string; title: string; orderMode: 'chronological' | 'release'; events: Array<{ id: string; label: string }>; maxAttempts: number; stateToken: string } | null;
   progress?: Record<string, DailyProgressEntry>;
 }

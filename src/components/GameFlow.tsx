@@ -82,7 +82,25 @@ export function GameStepper({
         </div>
       )}
 
-      <div className="game-strip" role="tablist" ref={railRef}>
+      <div
+        className="game-strip"
+        role="tablist"
+        aria-label={route === 'daily' ? 'Daily Gauntlet games' : 'Unlimited games'}
+        ref={railRef}
+        onKeyDown={(e) => {
+          const idx = GAME_META.findIndex((g) => g.key === activeGame);
+          let nextIdx: number | null = null;
+          if (e.key === 'ArrowRight') nextIdx = (idx + 1) % GAME_META.length;
+          else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + GAME_META.length) % GAME_META.length;
+          else if (e.key === 'Home') nextIdx = 0;
+          else if (e.key === 'End') nextIdx = GAME_META.length - 1;
+          if (nextIdx === null) return;
+          e.preventDefault();
+          const next = GAME_META[nextIdx];
+          onSelect(next.key);
+          requestAnimationFrame(() => pillRefs.current[next.key]?.focus());
+        }}
+      >
         {GAME_META.map((meta) => {
           const { key, label, shortLabel, accent, accentSoft, Icon } = meta;
           const badge = badgeForGame(key);
@@ -96,8 +114,11 @@ export function GameStepper({
               ref={(el) => { pillRefs.current[key] = el; }}
               type="button"
               role="tab"
+              id={`game-tab-${key}`}
               aria-selected={isActive}
-              aria-label={`${label}${route === 'daily' && effectiveStatus === 'won' ? ' (completed)' : effectiveStatus === 'lost' ? ' (finished)' : isInProgress ? ' (in progress)' : ''}`}
+              aria-controls="game-panel"
+              tabIndex={isActive ? 0 : -1}
+              aria-label={`${label}${route === 'daily' && effectiveStatus === 'won' ? ' (completed)' : route === 'daily' && effectiveStatus === 'lost' ? ' (finished)' : route === 'daily' && isInProgress ? ' (in progress)' : route === 'unlimited' ? ' (unlimited)' : ''}`}
               className={`game-pill ${isActive ? 'active' : ''} status-${effectiveStatus}`}
               style={{ '--pill-accent': accent, '--pill-accent-soft': accentSoft } as React.CSSProperties}
               onClick={() => onSelect(key)}
@@ -125,12 +146,18 @@ export function GameStepper({
                   {effectiveStatus === 'progress' ? 'In Play' : badge.text}
                 </span>
               ) : (
-                <span className="game-pill-status">{isActive ? 'Playing' : 'Endless'}</span>
+                <span className="game-pill-status">{badge.text}</span>
               )}
             </button>
           );
         })}
       </div>
+      <div className="game-strip-dots" aria-hidden="true">
+        {GAME_META.map((meta) => (
+          <span key={meta.key} className={`game-strip-dot ${meta.key === activeGame ? 'active' : ''}`} />
+        ))}
+      </div>
+      <div className="game-strip-hint" aria-hidden="true">Swipe for more games →</div>
     </section>
   );
 }
@@ -164,7 +191,7 @@ export function NextGameButton({
       style={{ '--next-accent': nextGame.accent } as React.CSSProperties}
     >
       <Icon size={16} accent="#141007" />
-      <span>Next Up: {nextGame.label}</span>
+      <span>Next unfinished: {nextGame.label}</span>
       <ArrowRightIcon size={15} />
     </button>
   );
@@ -199,7 +226,7 @@ export function PrevNextBar({
           <PrevIcon size={18} accent={prev.accent} />
         </span>
         <span className="pn-text">
-          <span className="pn-eyebrow">Previous</span>
+          <span className="pn-eyebrow">Prev tab</span>
           <span className="pn-name">{prev.shortLabel}</span>
         </span>
       </button>
@@ -216,7 +243,7 @@ export function PrevNextBar({
         onClick={() => onSelect(next.key)}
       >
         <span className="pn-text" style={{ textAlign: 'right' }}>
-          <span className="pn-eyebrow">Next Game</span>
+          <span className="pn-eyebrow">Next tab</span>
           <span className="pn-name">{next.shortLabel}</span>
         </span>
         <span className="pn-icon">
@@ -240,16 +267,20 @@ export function GauntletCompleteBanner({
   overallStreak: number;
   onBragFull: () => void;
 }) {
-  const wins = Object.values(summary).filter((v) => v?.status === 'won').length;
+  const wins = GAME_META.filter((g) => summary[g.key]?.status === 'won').length;
 
   const chipText = (key: GameKey): string => {
     const s = summary[key];
     if (!s) return '—';
-    if (key === 'blur') {
-      const r = s as { status: 'won' | 'lost'; guesses: number };
-      return r.status === 'won' ? `${r.guesses} ${r.guesses === 1 ? 'try' : 'tries'}` : 'Reveal';
+    if (key === 'boxoffice') {
+      const r = s as { score: number; max: number };
+      return `${r.score}/${r.max}`;
     }
-    if (key === 'frame' || key === 'zoom') {
+    if (key === 'blur') {
+      const r = s as { status: 'won' | 'lost'; guesses: number; max: number };
+      return r.status === 'won' ? `${r.guesses} tries` : 'gave up';
+    }
+    if (key === 'frame') {
       const r = s as { status: 'won' | 'lost'; guesses: number; max: number };
       return r.status === 'won' ? `${r.guesses}/${r.max}` : `X/${r.max}`;
     }
@@ -262,11 +293,21 @@ export function GauntletCompleteBanner({
       return r.status === 'won' ? `✓ ${r.mistakes}m` : `${r.solved}/4`;
     }
     const r = s as { status: 'won' | 'lost'; attempts: number; locked: number };
-    return r.status === 'won' ? `${r.attempts}/4` : `${r.locked}/5`;
+    return r.status === 'won' ? `${r.attempts}/4 att.` : `${r.locked}/5 locked`;
   };
 
   return (
     <section className="gauntlet-complete-banner" aria-label="Daily Gauntlet Complete">
+      <div className="confetti" aria-hidden="true">
+        {Array.from({ length: 28 }).map((_, i) => (
+          <span key={i} className="confetti-piece" style={{
+            left: `${(i * 37) % 100}%`,
+            background: ['#e62429', '#f5b731', '#3b82f6', '#a855f7', '#22c55e', '#fb923c'][i % 6],
+            animationDelay: `${(i % 9) * 0.12}s`,
+            transform: `rotate(${(i * 53) % 360}deg)`,
+          }} />
+        ))}
+      </div>
       <div className="gcb-top">
         <div className="gcb-badge">
           <TrophyIcon size={22} />

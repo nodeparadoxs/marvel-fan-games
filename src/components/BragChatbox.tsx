@@ -3,6 +3,7 @@ import { Send, ChevronDown, ChevronUp } from 'lucide-react';
 import { TrophyIcon, BragChatIcon, CopyIcon, CheckBadgeIcon } from './Icons';
 import { api } from '../lib/api';
 import type { ChatMessage, DailyResultsSummary, PublicUser } from '../lib/types';
+import { GAME_KEYS } from '../lib/types';
 import { buildBragMessage } from '../lib/storage';
 
 export interface BragChatboxHandle {
@@ -26,14 +27,17 @@ export const BragChatbox = forwardRef<BragChatboxHandle, Props>(function BragCha
   const [guestName, setGuestName] = useState(() => {
     try { return localStorage.getItem('assemble_guest_name') || ''; } catch { return ''; }
   });
-  const [expanded, setExpanded] = useState(() => (typeof window !== 'undefined' ? window.innerWidth >= 768 : false));
+  const [expanded, setExpanded] = useState(false);
   const [sending, setSending] = useState(false);
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState('');
+  const [hideBrags, setHideBrags] = useState(false);
+  const [revealed, setRevealed] = useState<Set<string>>(new Set());
+  const [bragPreview, setBragPreview] = useState<string | null>(null);
   const feedRef = useRef<HTMLDivElement>(null);
   const sectionRef = useRef<HTMLElement>(null);
 
-  const completedCount = Object.keys(summary).length;
+  const completedCount = GAME_KEYS.filter((k) => Boolean(summary[k])).length;
 
   const loadMessages = async () => {
     try {
@@ -87,11 +91,19 @@ export const BragChatbox = forwardRef<BragChatboxHandle, Props>(function BragCha
     }
   };
 
+  // One tap must never post publicly: preview the exact text + alias first.
   const handleBrag = () => {
     const msg = buildBragMessage(dayNumber, dateStr, summary, overallStreak);
     setExpanded(true);
+    setBragPreview(msg);
     sectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    postMessage(msg, true);
+  };
+
+  const confirmBrag = async () => {
+    if (!bragPreview) return;
+    const msg = bragPreview;
+    setBragPreview(null);
+    await postMessage(msg, true);
   };
 
   useImperativeHandle(ref, () => ({
@@ -122,7 +134,7 @@ export const BragChatbox = forwardRef<BragChatboxHandle, Props>(function BragCha
           <BragChatIcon size={18} style={{ color: '#f5b731' }} />
           <span>Brag Box</span>
           <span style={{ fontSize: 12, color: 'var(--text-muted)', fontFamily: 'var(--font-body)', fontWeight: 600 }}>
-            ({completedCount}/7 done{msgCountSuffix})
+            ({completedCount}/7 done{msgCountSuffix}) — scores hidden until you tap
           </span>
         </button>
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
@@ -139,6 +151,24 @@ export const BragChatbox = forwardRef<BragChatboxHandle, Props>(function BragCha
         </div>
       </div>
 
+      {expanded && bragPreview && (
+        <div className="brag-confirm" role="alertdialog" aria-label="Confirm brag post">
+          <div className="brag-confirm-title">Post this brag publicly?</div>
+          <div className="brag-confirm-alias">
+            Posting as <strong>{user ? user.username : guestName.trim() || 'Guest Avenger'}</strong>{user ? '' : ' (guest alias)'}
+          </div>
+          <pre className="brag-confirm-text">{bragPreview}</pre>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <button className="btn btn-gold btn-sm" type="button" disabled={sending} onClick={confirmBrag}>
+              <TrophyIcon size={14} /> Post brag
+            </button>
+            <button className="btn btn-ghost btn-sm" type="button" disabled={sending} onClick={() => setBragPreview(null)}>
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+
       {expanded && (
         <>
           <div className="chat-feed" ref={feedRef}>
@@ -149,7 +179,7 @@ export const BragChatbox = forwardRef<BragChatboxHandle, Props>(function BragCha
                   : <>No brags yet today. Finish a game and tap <strong>Brag Score</strong> to be first on the board!</>}
               </div>
             ) : (
-              messages.map((m) => (
+              messages.filter((m) => !(hideBrags && m.isBrag)).map((m) => (
                 <div key={m.id} className={`chat-msg ${m.isBrag ? 'brag' : ''}`}>
                   <div className="chat-msg-head">
                     <span className="chat-author" style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
@@ -161,10 +191,28 @@ export const BragChatbox = forwardRef<BragChatboxHandle, Props>(function BragCha
                       {new Date(m.createdAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}
                     </span>
                   </div>
-                  <div className="chat-text">{m.message}</div>
+                  {m.isBrag && !revealed.has(m.id) ? (
+                    <button
+                      type="button"
+                      className="spoiler-btn"
+                      aria-label={`Show brag score from ${m.displayName} (may contain spoilers)`}
+                      onClick={() => setRevealed((prev) => new Set(prev).add(m.id))}
+                    >
+                      🏆 Brag score hidden — tap to reveal
+                    </button>
+                  ) : (
+                    <div className="chat-text">{m.message}</div>
+                  )}
                 </div>
               ))
             )}
+          </div>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', padding: '8px 14px 0', flexWrap: 'wrap' }}>
+            <label style={{ fontSize: 12, color: 'var(--text-muted)', display: 'inline-flex', gap: 6, alignItems: 'center', cursor: 'pointer' }}>
+              <input type="checkbox" checked={hideBrags} onChange={(e) => setHideBrags(e.target.checked)} />
+              Hide brag scores (spoiler-free chat)
+            </label>
+            <span style={{ fontSize: 11, color: 'var(--text-dim)' }}>Guests post under any alias — no spoilers, please.</span>
           </div>
           <form
             className="chat-compose"
@@ -192,7 +240,7 @@ export const BragChatbox = forwardRef<BragChatboxHandle, Props>(function BragCha
               onChange={(e) => setText(e.target.value)}
               maxLength={400}
             />
-            <button className="btn btn-primary btn-sm" type="submit" disabled={sending || !text.trim()}>
+            <button className="btn btn-primary btn-sm" type="submit" disabled={sending || !text.trim()} title={!text.trim() ? 'Type a message first' : undefined}>
               <Send size={14} /> Post
             </button>
           </form>

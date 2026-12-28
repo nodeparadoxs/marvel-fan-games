@@ -1,22 +1,25 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { ConnectionsIcon, ShuffleIcon, ResetIcon, CopyIcon, CheckBadgeIcon, type GameMeta } from '../components/Icons';
 import { NextGameButton } from '../components/GameFlow';
 import { api } from '../lib/api';
 import type { ConnGroup } from '../lib/types';
-import { loadDailyState, saveDailyState, buildGameShareText } from '../lib/storage';
+import { loadDailyState, saveDailyState, buildGameShareText, confirmDiscardRound, loadUnlimitedState, saveUnlimitedState } from '../lib/storage';
 
 interface ConnState {
   solvedGroups: ConnGroup[];
+  /** Groups the player actually solved (excludes the revealed board on a loss). */
+  solvedCount?: number;
   mistakes: number;
   status: 'playing' | 'won' | 'lost';
   triedKeys: string[];
+  stateToken?: string;
 }
 
 interface Props {
   mode: 'daily' | 'unlimited';
   dateStr: string;
   dayNumber?: number;
-  initialData: { id?: string; puzzleId?: string; title: string; tiles: string[]; maxMistakes: number };
+  initialData: { id?: string; puzzleId?: string; stateToken?: string; title: string; tiles: string[]; maxMistakes: number };
   restoredState?: ConnState | null;
   onComplete?: (res: { status: 'won' | 'lost'; mistakes: number; solved: number }, state: ConnState) => void;
   onNewRound?: () => void;
@@ -28,11 +31,16 @@ interface Props {
 
 export function ConnectionsGame({ mode, dateStr, dayNumber = 1, initialData, restoredState, onComplete, onNewRound, onNextGame, nextGame, allDone, onBragFull }: Props) {
   const maxMistakes = initialData.maxMistakes || 4;
+  const roundKey = initialData.stateToken || initialData.puzzleId || '';
   const getInitial = (): ConnState => {
     if (mode === 'daily') {
-      return loadDailyState<ConnState>(dateStr, 'connections') || (restoredState && Array.isArray(restoredState.solvedGroups) ? restoredState : { solvedGroups: [], mistakes: 0, status: 'playing', triedKeys: [] });
+      const saved = loadDailyState<ConnState>(dateStr, 'connections') || (restoredState && Array.isArray(restoredState.solvedGroups) ? restoredState : null);
+      if (saved && (saved.stateToken || saved.status !== 'playing' || (saved.solvedGroups.length === 0 && saved.mistakes === 0))) {
+        return { ...saved, stateToken: saved.stateToken || initialData.stateToken, solvedCount: saved.solvedCount ?? (saved.status === 'won' ? 4 : saved.solvedGroups.length) };
+      }
+      return { solvedGroups: [], solvedCount: 0, mistakes: 0, status: 'playing', triedKeys: [], stateToken: initialData.stateToken };
     }
-    return { solvedGroups: [], mistakes: 0, status: 'playing', triedKeys: [] };
+    return loadUnlimitedState<ConnState>('connections', roundKey) || { solvedGroups: [], solvedCount: 0, mistakes: 0, status: 'playing', triedKeys: [], stateToken: roundKey };
   };
 
   const [state, setState] = useState<ConnState>(getInitial);
@@ -45,6 +53,7 @@ export function ConnectionsGame({ mode, dateStr, dayNumber = 1, initialData, res
   const [toast, setToast] = useState('');
   const [errMsg, setErrMsg] = useState('');
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
@@ -57,6 +66,8 @@ export function ConnectionsGame({ mode, dateStr, dayNumber = 1, initialData, res
     setErrMsg('');
     setCopied(false);
   }, [mode, dateStr, initialData.id, initialData.puzzleId, restoredState?.status]);
+
+  useEffect(() => { if (mode === 'unlimited') saveUnlimitedState('connections', roundKey, state); }, [mode, roundKey, state]);
 
   const toggle = (tile: string) => {
     if (state.status !== 'playing') return;
@@ -79,26 +90,33 @@ export function ConnectionsGame({ mode, dateStr, dayNumber = 1, initialData, res
   };
 
   const submit = async () => {
-    if (selected.length !== 4 || busy || state.status !== 'playing') return;
+    // Synchronous in-flight guard: rapid double-submits can't burn two mistakes.
+    if (selected.length !== 4 || busyRef.current || state.status !== 'playing') return;
     const key = [...selected].sort().join('|');
     if (state.triedKeys.includes(key)) {
       setToast('Already guessed that exact group!');
       return;
     }
+    busyRef.current = true;
     setBusy(true);
     setToast('');
     setErrMsg('');
     try {
       const endpoint = mode === 'daily' ? '/api/daily/guess' : '/api/unlimited/guess';
       const payload = mode === 'daily'
-        ? { game: 'connections', date: dateStr, items: selected, mistakes: state.mistakes, solvedTiers: state.solvedGroups.map((g) => g.tier) }
-        : { game: 'connections', puzzleId: initialData.puzzleId, items: selected, mistakes: state.mistakes, solvedTiers: state.solvedGroups.map((g) => g.tier) };
+        ? { game: 'connections', date: dateStr, items: selected, stateToken: state.stateToken }
+        : { game: 'connections', puzzleId: state.stateToken, stateToken: state.stateToken, items: selected };
       const res = await api<any>(endpoint, { method: 'POST', body: JSON.stringify(payload) });
 
+      if (res.alreadyTried) {
+        setToast('Already guessed that exact group — no mistake charged.');
+        if (res.stateToken) setState((prev) => ({ ...prev, stateToken: res.stateToken }));
+        return;
+      }
       if (res.match && res.group) {
         const nextGroups = [...state.solvedGroups, res.group as ConnGroup];
         const nextStatus: ConnState['status'] = res.finished ? 'won' : 'playing';
-        const next: ConnState = { ...state, solvedGroups: nextGroups, status: nextStatus, triedKeys: [...state.triedKeys, key] };
+        const next: ConnState = { ...state, solvedGroups: nextGroups, solvedCount: nextGroups.length, status: nextStatus, triedKeys: [...state.triedKeys, key], stateToken: res.stateToken || state.stateToken };
         setState(next);
         setRemaining((r) => r.filter((t) => !selected.includes(t)));
         setSelected([]);
@@ -110,9 +128,11 @@ export function ConnectionsGame({ mode, dateStr, dayNumber = 1, initialData, res
         const reveal: ConnGroup[] = lost && res.revealGroups ? res.revealGroups : state.solvedGroups;
         const next: ConnState = {
           solvedGroups: reveal,
+          solvedCount: state.solvedCount ?? state.solvedGroups.length,
           mistakes: nextMistakes,
           status: lost ? 'lost' : 'playing',
           triedKeys: [...state.triedKeys, key],
+          stateToken: res.stateToken || state.stateToken,
         };
         setState(next);
         if (lost) {
@@ -122,17 +142,18 @@ export function ConnectionsGame({ mode, dateStr, dayNumber = 1, initialData, res
           setToast(res.oneAway ? '⚡ One away! 3 of 4 match a category.' : '✕ Not a matching group.');
         }
         if (mode === 'daily') saveDailyState(dateStr, 'connections', next);
-        if (lost && onComplete) onComplete({ status: 'lost', mistakes: nextMistakes, solved: state.solvedGroups.length }, next);
+        if (lost && onComplete) onComplete({ status: 'lost', mistakes: nextMistakes, solved: next.solvedCount ?? 0 }, next);
       }
     } catch (e: any) {
       setErrMsg(e.message || 'Could not check group. Please try again.');
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   };
 
   const copyShare = async () => {
-    const solved = state.status === 'won' ? 4 : state.solvedGroups.filter((g) => g).length;
+    const solved = state.solvedCount ?? (state.status === 'won' ? 4 : 0);
     const text = buildGameShareText('connections', dayNumber, dateStr, { status: state.status, mistakes: state.mistakes, solved });
     try {
       await navigator.clipboard.writeText(text);
@@ -154,7 +175,7 @@ export function ConnectionsGame({ mode, dateStr, dayNumber = 1, initialData, res
           </p>
         </div>
         {mode === 'unlimited' && (
-          <button className="btn btn-ghost btn-sm" type="button" onClick={onNewRound}><ResetIcon size={14} /> New Grid</button>
+          <button className="btn btn-ghost btn-sm" type="button" onClick={() => { if (confirmDiscardRound(state.status === 'playing' && ((state.solvedCount ?? 0) > 0 || state.mistakes > 0), 'Assemble 4×4 grid')) onNewRound?.(); }}><ResetIcon size={14} /> New Grid</button>
         )}
       </div>
 
@@ -174,6 +195,10 @@ export function ConnectionsGame({ mode, dateStr, dayNumber = 1, initialData, res
         <div key={g.tier} className={`conn-solved ${g.tier}`}>
           <div className="conn-solved-cat">{g.category}</div>
           <div className="conn-solved-items">{g.items.join(' • ')}</div>
+          <div className="conn-solved-why">
+            {g.tier === 'yellow' ? 'Yellow — the most straightforward group.' : g.tier === 'green' ? 'Green — a step trickier.' : g.tier === 'blue' ? 'Blue — sneaky connections.' : 'Purple — the trickiest, wordplay-tier group.'}
+            {' '}These four belong together as “{g.category.toLowerCase()}”.
+          </div>
         </div>
       ))}
 
@@ -194,12 +219,15 @@ export function ConnectionsGame({ mode, dateStr, dayNumber = 1, initialData, res
       )}
 
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, marginTop: 14, flexWrap: 'wrap' }}>
-        <span style={{ fontSize: 12, color: 'var(--text-muted)', marginRight: 6 }}>
-          Mistakes remaining:{' '}
-          {Array.from({ length: maxMistakes }).map((_, i) => (
-            <span key={i} style={{ display: 'inline-block', width: 10, height: 10, borderRadius: '50%', marginLeft: 4, background: i < maxMistakes - state.mistakes ? 'var(--gold)' : 'rgba(255,255,255,0.14)' }} />
-          ))}
+        <span style={{ fontSize: 12, color: 'var(--text-muted)', marginRight: 6 }} role="status" aria-live="polite" aria-label={`${Math.max(0, maxMistakes - state.mistakes)} mistakes remaining`}>
+          {Math.max(0, maxMistakes - state.mistakes)} mistake{maxMistakes - state.mistakes === 1 ? '' : 's'} remaining
+          <span aria-hidden="true">
+            {Array.from({ length: maxMistakes }).map((_, i) => (
+              <span key={i} style={{ display: 'inline-block', width: 10, height: 10, borderRadius: '50%', marginLeft: 4, background: i < maxMistakes - state.mistakes ? 'var(--gold)' : 'rgba(255,255,255,0.14)' }} />
+            ))}
+          </span>
         </span>
+        <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>{state.solvedCount ?? 0}/4 groups solved</span>
       </div>
 
       {state.status === 'playing' && (

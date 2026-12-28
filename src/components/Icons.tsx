@@ -64,7 +64,19 @@ export function BlurIcon({ size = 24, accent = 'currentColor', ...props }: IconP
   );
 }
 
-/** Zoomed Hero: Tactical crosshair / sniper-zoom reticle */
+/** Box Office Duel: ticket stub + rising gross arrow */
+export function BoxOfficeIcon({ size = 24, accent = 'currentColor', ...props }: IconProps) {
+  return (
+    <svg {...baseProps(size, props)}>
+      <path d="M3 8.5A1.5 1.5 0 0 1 4.5 7h15A1.5 1.5 0 0 1 21 8.5v2a2.5 2.5 0 0 0 0 5v2a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5v-2a2.5 2.5 0 0 0 0-5v-2Z" fill={accent} fillOpacity="0.16" stroke={accent} strokeWidth="1.7" strokeLinejoin="round" />
+      <path d="M14.5 7v2M14.5 11v2M14.5 15v2" stroke={accent} strokeWidth="1.5" strokeLinecap="round" strokeDasharray="0.1 2.6" />
+      <path d="m6 15.5 2.6-3 1.8 1.8L13 10" stroke={accent} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M10.2 10H13v2.8" stroke={accent} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+/** Legacy Zoomed Hero icon (kept for old references) */
 export function ZoomIcon({ size = 24, accent = 'currentColor', ...props }: IconProps) {
   return (
     <svg {...baseProps(size, props)}>
@@ -353,6 +365,17 @@ export function ShuffleIcon({ size = 14, ...props }: IconProps) {
   );
 }
 
+
+export function WhoSaidIcon({ size = 24, accent = 'currentColor', ...props }: IconProps) {
+  return (<svg {...baseProps(size, props)}><circle cx="9" cy="8" r="3.4" fill={accent} fillOpacity="0.18" stroke={accent} strokeWidth="1.7" /><path d="M3.5 19.5c.7-3.4 2.9-5.2 5.5-5.2 1.5 0 2.9.6 3.9 1.8M15.5 12.5h5M15.5 16h3.5" stroke={accent} strokeWidth="1.8" strokeLinecap="round" /></svg>);
+}
+export function EmojiPlotIcon({ size = 24, accent = 'currentColor', ...props }: IconProps) {
+  return (<svg {...baseProps(size, props)}><circle cx="12" cy="12" r="9" fill={accent} fillOpacity="0.14" stroke={accent} strokeWidth="1.7" /><circle cx="8.6" cy="10" r="1.15" fill={accent} /><circle cx="15.4" cy="10" r="1.15" fill={accent} /><path d="M8 15.2c1.1 1.3 2.5 2 4 2s2.9-.7 4-2" stroke={accent} strokeWidth="1.8" strokeLinecap="round" /></svg>);
+}
+export function CastingIcon({ size = 24, accent = 'currentColor', ...props }: IconProps) {
+  return (<svg {...baseProps(size, props)}><path d="M4 20 15.5 4.5a2.1 2.1 0 0 1 3 0l1 1a2.1 2.1 0 0 1 0 3L8 20H4Z" fill={accent} fillOpacity="0.16" stroke={accent} strokeWidth="1.7" strokeLinejoin="round" /><path d="m13.5 6.5 4 4M4 20l1-4 3 3-4 1Z" stroke={accent} strokeWidth="1.6" strokeLinejoin="round" /></svg>);
+}
+
 /* ============================================================
    GAME REGISTRY — Single source of truth for icons & accents
    ============================================================ */
@@ -368,7 +391,7 @@ export interface GameMeta {
 export const GAME_META: GameMeta[] = [
   { key: 'frame', label: 'Frame Guess', shortLabel: 'Frame', accent: '#e62429', accentSoft: 'rgba(230, 36, 41, 0.18)', Icon: FrameIcon },
   { key: 'blur', label: 'Blurry Hero', shortLabel: 'Blurry', accent: '#f5b731', accentSoft: 'rgba(245, 183, 49, 0.18)', Icon: BlurIcon },
-  { key: 'zoom', label: 'Zoomed Hero', shortLabel: 'Zoom', accent: '#3b82f6', accentSoft: 'rgba(59, 130, 246, 0.18)', Icon: ZoomIcon },
+  { key: 'boxoffice', label: 'Box Office Duel', shortLabel: 'Box Office', accent: '#3b82f6', accentSoft: 'rgba(59, 130, 246, 0.18)', Icon: BoxOfficeIcon },
   { key: 'trivia', label: 'Trivia (10)', shortLabel: 'Trivia', accent: '#a855f7', accentSoft: 'rgba(168, 85, 247, 0.18)', Icon: TriviaIcon },
   { key: 'quote', label: 'Quotes (5)', shortLabel: 'Quotes', accent: '#22c55e', accentSoft: 'rgba(34, 197, 94, 0.18)', Icon: QuoteIcon },
   { key: 'connections', label: 'Assemble 4×4', shortLabel: '4×4', accent: '#22d3ee', accentSoft: 'rgba(34, 211, 238, 0.16)', Icon: ConnectionsIcon },

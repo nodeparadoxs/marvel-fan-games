@@ -11,10 +11,10 @@ import type { GameKey, StreakEntry } from '../lib/types';
 import { loadGuessDist } from '../lib/storage';
 
 const ROW_KEYS: Array<{ key: 'overall' | GameKey; label: string }> = [
-  { key: 'overall', label: 'Overall Daily' },
-  { key: 'frame', label: 'Frame Guess (Main)' },
+  { key: 'overall', label: 'Overall Gauntlet (4+ of 7)' },
+  { key: 'frame', label: 'Frame Guess' },
   { key: 'blur', label: 'Blurry Hero' },
-  { key: 'zoom', label: 'Zoomed Hero' },
+  { key: 'boxoffice', label: 'Box Office Duel' },
   { key: 'trivia', label: 'MCU Trivia (10)' },
   { key: 'quote', label: 'Finish the Quote' },
   { key: 'connections', label: 'Assemble 4×4' },
@@ -52,9 +52,9 @@ export function StreaksModal({ streaks, onClose }: { streaks: Record<string, Str
         {tab === 'stats' ? (
           <>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 8, marginBottom: 14 }}>
-              <div className="stat-box"><div className="stat-val">{overall.played}</div><div className="stat-lbl">Played</div></div>
-              <div className="stat-box"><div className="stat-val">{overallPct}%</div><div className="stat-lbl">Win %</div></div>
-              <div className="stat-box"><div className="stat-val">{overall.current}</div><div className="stat-lbl">Streak</div></div>
+              <div className="stat-box"><div className="stat-val">{overall.played}</div><div className="stat-lbl">Gauntlet days played</div></div>
+              <div className="stat-box"><div className="stat-val">{overallPct}%</div><div className="stat-lbl">Gauntlet win %</div></div>
+              <div className="stat-box"><div className="stat-val">{overall.current}</div><div className="stat-lbl">Day streak</div></div>
               <div className="stat-box"><div className="stat-val">{overall.best}</div><div className="stat-lbl">Best</div></div>
             </div>
 
@@ -74,6 +74,11 @@ export function StreaksModal({ streaks, onClose }: { streaks: Record<string, Str
               ))}
             </div>
 
+            <p style={{ fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.5, margin: '0 0 12px' }}>
+              <strong style={{ color: 'var(--text)' }}>Overall Gauntlet:</strong> a day counts as played once all 7 games are
+              finished, and won when you win at least 4 of 7. Your day streak counts consecutive Gauntlet-win days.
+              Per-game rows show current streak, best streak, and wins / days played. Archive days never change streaks.
+            </p>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
               {ROW_KEYS.map(({ key, label }) => {
                 const s = streaks[key] || { current: 0, best: 0, played: 0, won: 0, lastDate: null };
@@ -93,7 +98,7 @@ export function StreaksModal({ streaks, onClose }: { streaks: Record<string, Str
                       <span style={{ color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: 3 }}>
                         <Award size={12} /> {s.best}
                       </span>
-                      <span style={{ color: 'var(--text-dim)' }}>{s.won}/{s.played} ({pct}%)</span>
+                      <span style={{ color: 'var(--text-dim)' }} title="Wins / days played">{s.won}/{s.played} days ({pct}%)</span>
                     </div>
                   </div>
                 );
@@ -103,9 +108,9 @@ export function StreaksModal({ streaks, onClose }: { streaks: Record<string, Str
         ) : (
           <div style={{ fontSize: 13, lineHeight: 1.55, color: 'var(--text-muted)', display: 'flex', flexDirection: 'column', gap: 10 }}>
             {([
-              ['frame', 'Frame Guess:', 'Identify the Marvel movie or series from an obscure frame. Wrong guesses give hotter/colder clues for Year, Phase, and Film vs. Series. A text hint unlocks after 3 wrong guesses, and Frame 2 unlocks after 5 wrong guesses.'],
-              ['blur', 'Blurry Hero:', 'Unlimited guesses — each miss sharpens the portrait and shows whether the guessed hero shares a team/affiliation. A clue unlocks after 3 wrong guesses.'],
-              ['zoom', 'Zoomed Hero:', 'Each miss zooms out farther from a close-up portrait and shows team closeness, with 6 guesses.'],
+              ['frame', 'Frame Guess:', 'Identify the Marvel movie or series from an obscure scene frame (locations/props, not the hero). Wrong guesses give hotter/colder clues for Year, Phase, and Film vs. Series. A hint unlocks after 3 wrong guesses; Frame 2, a side-crop clue, unlocks after 5.'],
+              ['blur', 'Blurry Hero:', 'Unlimited guesses (par 6) — the first blur is readable, the team clue is up front, each miss sharpens the portrait, a hint unlocks after 2 wrong guesses, and give-up unlocks after 6 misses.'],
+              ['boxoffice', 'Box Office Duel:', '5 head-to-head films — tap the one that earned more worldwide. Grosses reveal after each pick; win 3+ duels to win the game.'],
               ['trivia', 'MCU Trivia:', '10 tiered questions daily (3 Easy, 3 Medium, 3 Hard, 1 Deep Knowledge). Score 6+ to win.'],
               ['quote', 'Finish the Quote:', '5 iconic movie & show quotes daily. Score 3+ to win.'],
               ['connections', 'Assemble 4×4:', 'Group 16 tiles into 4 hidden Marvel categories with up to 4 mistakes.'],
@@ -127,7 +132,7 @@ export function StreaksModal({ streaks, onClose }: { streaks: Record<string, Str
             <div style={{ display: 'flex', gap: 10, alignItems: 'flex-start', padding: '8px 10px', borderRadius: 10, background: 'var(--gold-soft)', border: '1px solid rgba(245,183,49,0.28)' }}>
               <StreakFlameIcon size={18} style={{ color: 'var(--gold)', flexShrink: 0, marginTop: 2 }} />
               <p style={{ margin: 0, color: 'var(--text)' }}>
-                <strong style={{ color: 'var(--gold)' }}>Streaks:</strong> Win at least one daily game each day to keep your Overall streak alive. Losses do not increment your streak, and missing a day resets the active streak to 0. Practice freely anytime in <strong>Unlimited</strong>.
+                <strong style={{ color: 'var(--gold)' }}>Streaks:</strong> Finish all 7 Daily games and win at least 4 to win the Gauntlet day and extend your overall day streak. Per-game streaks count consecutive days winning that game. Missing a day resets active streaks. <strong>Unlimited</strong> and <strong>Bonus</strong> never affect streaks.
               </p>
             </div>
           </div>

@@ -4,7 +4,7 @@ import { NextGameButton } from '../components/GameFlow';
 import { AutocompleteInput, type AcOption } from '../components/AutocompleteInput';
 import { api } from '../lib/api';
 import type { CatalogMovie, MovieFeedback } from '../lib/types';
-import { loadDailyState, saveDailyState, buildGameShareText } from '../lib/storage';
+import { loadDailyState, saveDailyState, buildGameShareText, confirmDiscardRound, loadUnlimitedState, saveUnlimitedState } from '../lib/storage';
 
 interface GuessItem { id: string; title: string; correct: boolean; feedback?: MovieFeedback; }
 
@@ -13,8 +13,10 @@ interface FrameState {
   status: 'playing' | 'won' | 'lost';
   frame1Hint?: string;
   frame2Url?: string;
+  frame2ClearUrl?: string;
   frame2Hint?: string;
   answer?: { id: string; title: string; year: number; mediaType: string; phase: string };
+  stateToken?: string;
 }
 
 interface Props {
@@ -22,7 +24,7 @@ interface Props {
   dateStr: string;
   dayNumber?: number;
   movies: CatalogMovie[];
-  initialData: { frame1Url: string; maxGuesses: number; bonusAfterWrong: number; puzzleId?: string };
+  initialData: { frame1Url: string; maxGuesses: number; bonusAfterWrong: number; puzzleId?: string; stateToken?: string };
   restoredState?: FrameState | null;
   onComplete?: (res: { status: 'won' | 'lost'; guesses: number; max: number }, state: FrameState) => void;
   onNewRound?: () => void;
@@ -35,12 +37,17 @@ interface Props {
 export function FrameGame({ mode, dateStr, dayNumber = 1, movies, initialData, restoredState, onComplete, onNewRound, onNextGame, nextGame, allDone, onBragFull }: Props) {
   const maxGuesses = initialData.maxGuesses || 7;
   const bonusAfter = initialData.bonusAfterWrong || 5;
+  const roundKey = initialData.stateToken || initialData.puzzleId || '';
 
   const getInitial = (): FrameState => {
     if (mode === 'daily') {
-      return loadDailyState<FrameState>(dateStr, 'frame') || (restoredState && Array.isArray(restoredState.guesses) ? restoredState : { guesses: [], status: 'playing' });
+      const saved = loadDailyState<FrameState>(dateStr, 'frame') || (restoredState && Array.isArray(restoredState.guesses) ? restoredState : null);
+      if (saved && (saved.stateToken || saved.status !== 'playing' || saved.guesses.length === 0)) {
+        return { ...saved, stateToken: saved.stateToken || initialData.stateToken };
+      }
+      return { guesses: [], status: 'playing', stateToken: initialData.stateToken };
     }
-    return { guesses: [], status: 'playing' };
+    return loadUnlimitedState<FrameState>('frame', roundKey) || { guesses: [], status: 'playing', stateToken: roundKey };
   };
 
   const [state, setState] = useState<FrameState>(getInitial);
@@ -60,8 +67,10 @@ export function FrameGame({ mode, dateStr, dayNumber = 1, movies, initialData, r
     setCopied(false);
   }, [mode, dateStr, initialData.frame1Url, restoredState?.status]);
 
+  useEffect(() => { if (mode === 'unlimited') saveUnlimitedState('frame', roundKey, state); }, [mode, roundKey, state]);
+
   const wrongCount = state.guesses.filter((g) => !g.correct).length;
-  const hasFrame2 = Boolean(state.frame2Url);
+  const hasFrame2 = Boolean(state.frame2Url || state.frame2ClearUrl);
   const wrongLeftForFrame2 = Math.max(0, bonusAfter - wrongCount);
   const usedIds = new Set(state.guesses.map((g) => g.id));
 
@@ -71,6 +80,7 @@ export function FrameGame({ mode, dateStr, dayNumber = 1, movies, initialData, r
       id: m.id,
       label: m.title,
       meta: `${m.year} • ${m.media_type === 'show' ? 'Series' : 'Film'}`,
+      search: `${m.title}, ${m.year}`,
     }));
 
   const handleGuess = async (opt: AcOption) => {
@@ -80,8 +90,8 @@ export function FrameGame({ mode, dateStr, dayNumber = 1, movies, initialData, r
     try {
       const endpoint = mode === 'daily' ? '/api/daily/guess' : '/api/unlimited/guess';
       const payload = mode === 'daily'
-        ? { game: 'frame', date: dateStr, movieId: opt.id, wrongCount }
-        : { game: 'frame', puzzleId: initialData.puzzleId, movieId: opt.id, wrongCount };
+        ? { game: 'frame', date: dateStr, movieId: opt.id, stateToken: state.stateToken }
+        : { game: 'frame', puzzleId: state.stateToken, stateToken: state.stateToken, movieId: opt.id };
       const res = await api<any>(endpoint, { method: 'POST', body: JSON.stringify(payload) });
 
       const nextGuesses: GuessItem[] = [
@@ -96,8 +106,10 @@ export function FrameGame({ mode, dateStr, dayNumber = 1, movies, initialData, r
         status: nextStatus,
         frame1Hint: res.frame1Hint || state.frame1Hint,
         frame2Url: res.frame2Url || state.frame2Url,
+        frame2ClearUrl: res.frame2ClearUrl || state.frame2ClearUrl,
         frame2Hint: res.frame2Hint || state.frame2Hint,
         answer: res.answer || state.answer,
+        stateToken: res.stateToken || state.stateToken,
       };
       setState(next);
       if (mode === 'daily') saveDailyState(dateStr, 'frame', next);
@@ -125,7 +137,11 @@ export function FrameGame({ mode, dateStr, dayNumber = 1, movies, initialData, r
     } catch {}
   };
 
-  const currentUrl = activeFrame === 2 && state.frame2Url ? state.frame2Url : initialData.frame1Url;
+  // During play Frame 2 is a server side-crop (no title-hero giveaway);
+  // the clear frame is only issued once the round finishes.
+  const currentUrl = activeFrame === 2 && hasFrame2
+    ? (state.status !== 'playing' && state.frame2ClearUrl ? state.frame2ClearUrl : state.frame2Url || state.frame2ClearUrl)
+    : initialData.frame1Url;
 
   return (
     <div className="card game-card" style={{ '--game-accent': '#e62429', '--game-accent-soft': 'rgba(230, 36, 41, 0.16)' } as React.CSSProperties}>
@@ -133,14 +149,13 @@ export function FrameGame({ mode, dateStr, dayNumber = 1, movies, initialData, r
         <div>
           <h2 className="game-title game-title-row">
             <span className="game-title-icon"><FrameIcon size={22} accent="#e62429" /></span> Frame Guess
-            <span className="tier-badge tier-hard" style={{ fontSize: 10 }}>Main Game</span>
           </h2>
           <p className="game-desc">
-            Name the Marvel movie or Disney+ show from an obscure scene frame. <strong>3 wrong guesses</strong> unlocks a hint; <strong>5 wrong guesses</strong> unlocks Frame 2!
+            Name the Marvel movie or Disney+ show from an obscure scene frame — locations and props, not the hero. <strong>3 wrong guesses</strong> unlocks a hint; <strong>5 wrong guesses</strong> unlocks Frame 2 (a side-crop clue; full frame reveals at the end).
           </p>
         </div>
         {mode === 'unlimited' && (
-          <button className="btn btn-ghost btn-sm" type="button" onClick={onNewRound}>
+          <button className="btn btn-ghost btn-sm" type="button" onClick={() => { if (confirmDiscardRound(state.status === 'playing' && state.guesses.length > 0, 'Frame Guess round')) onNewRound?.(); }}>
             <ResetIcon size={14} /> New Frame
           </button>
         )}
@@ -161,7 +176,7 @@ export function FrameGame({ mode, dateStr, dayNumber = 1, movies, initialData, r
           onClick={() => { setActiveFrame(2); setImgErr(false); }}
         >
           {hasFrame2
-            ? <><UnlockIcon size={13} style={{ verticalAlign: -2, marginRight: 4 }} />Frame 2</>
+            ? <><UnlockIcon size={13} style={{ verticalAlign: -2, marginRight: 4 }} />{state.status !== 'playing' ? 'Frame 2 (reveal)' : 'Frame 2'}</>
             : <><LockIcon size={13} style={{ verticalAlign: -2, marginRight: 4 }} />Frame 2 ({wrongLeftForFrame2} wrong guess{wrongLeftForFrame2 === 1 ? '' : 'es'} until unlock)</>}
         </button>
       </div>
@@ -194,7 +209,7 @@ export function FrameGame({ mode, dateStr, dayNumber = 1, movies, initialData, r
             <div
               key={i}
               className={`guess-dot ${cls}`}
-              title={i === bonusAfter ? 'Frame 2 is unlocked for this guess (after 5 wrong guesses)' : `Guess ${i + 1}`}
+              title={i === bonusAfter ? (hasFrame2 ? 'Frame 2 unlocked' : 'Frame 2 unlocks after 5 wrong guesses') : `Guess ${i + 1} of ${maxGuesses}`}
             />
           );
         })}
@@ -215,10 +230,11 @@ export function FrameGame({ mode, dateStr, dayNumber = 1, movies, initialData, r
       {state.status === 'playing' && (
         <AutocompleteInput
           options={options}
-          placeholder="Type a movie or show (try 'capta' for Captain...)"
+          placeholder="Type a movie or show…"
           disabled={busy}
           onSelect={handleGuess}
-          buttonLabel={busy ? '...' : `Guess (${state.guesses.length + 1}/${maxGuesses})`}
+          noun="movie or show"
+          buttonLabel={busy ? '…' : `Guess ${state.guesses.length + 1}/${maxGuesses}`}
         />
       )}
 

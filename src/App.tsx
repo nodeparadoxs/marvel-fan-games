@@ -9,6 +9,7 @@ import {
   LogOutIcon,
   GAME_META,
   GAME_META_MAP,
+  SparklesIcon,
   type GameMeta,
 } from './components/Icons';
 import {
@@ -20,11 +21,13 @@ import {
 import { api } from './lib/api';
 import {
   getLocalToday, loadStreaks, saveStreaks, recordLocalStreak, recordGuessDist,
-  loadDailySummary, saveDailySummary, loadDailyState, normalizeStreak,
+  loadDailySummary, saveDailySummary, loadDailyState, normalizeStreak, prevDate,
+  dayNumberForDate, recordOverallGauntlet,
 } from './lib/storage';
 import type {
-  GameKey, CatalogMovie, CatalogCharacter, DailyPayload, PublicUser, StreakEntry, DailyResultsSummary,
+  GameKey, BonusKey, CatalogMovie, CatalogCharacter, DailyPayload, PublicUser, StreakEntry, DailyResultsSummary,
 } from './lib/types';
+import { GAME_KEYS } from './lib/types';
 import { BragChatbox, type BragChatboxHandle } from './components/BragChatbox';
 import { AuthModal } from './components/AuthModal';
 import { StreaksModal } from './components/StreaksModal';
@@ -34,15 +37,47 @@ import { TriviaGame } from './games/TriviaGame';
 import { QuoteGame } from './games/QuoteGame';
 import { ConnectionsGame } from './games/ConnectionsGame';
 import { TimelineGame } from './games/TimelineGame';
+import { BoxOfficeGame } from './games/BoxOfficeGame';
+import { BonusGame, BONUS_META } from './games/BonusGames';
 import { AdminPage } from './pages/AdminPage';
 
-type Route = 'daily' | 'unlimited' | 'admin';
+type Route = 'daily' | 'unlimited' | 'bonus' | 'archive' | 'admin';
 
-function initialRoute(): Route {
-  const p = window.location.pathname;
-  if (p.startsWith('/admin')) return 'admin';
-  if (p.startsWith('/unlimited')) return 'unlimited';
-  return 'daily';
+interface LocationState { route: Route; game: GameKey; bonus: BonusKey; date: string }
+
+/** Deep links: /daily/frame, /unlimited/boxoffice, /bonus/whosaid, /archive/2026-12-25/trivia */
+function parseLocation(): LocationState {
+  const parts = window.location.pathname.split('/').filter(Boolean);
+  const today = getLocalToday();
+  const asGame = (v?: string): GameKey => (GAME_KEYS as string[]).includes(v || '') ? (v as GameKey) : 'frame';
+  const asBonus = (v?: string): BonusKey => (['whosaid', 'emoji', 'casting'].includes(v || '') ? (v as BonusKey) : 'whosaid');
+  if (parts[0] === 'admin') return { route: 'admin', game: 'frame', bonus: 'whosaid', date: today };
+  if (parts[0] === 'unlimited') return { route: 'unlimited', game: asGame(parts[1]), bonus: 'whosaid', date: today };
+  if (parts[0] === 'bonus') return { route: 'bonus', game: 'frame', bonus: asBonus(parts[1]), date: today };
+  if (parts[0] === 'archive' && !parts[1]) return { route: 'archive', game: 'frame', bonus: 'whosaid', date: today };
+  if (parts[0] === 'archive' && /^\d{4}-\d{2}-\d{2}$/.test(parts[1] || '') && parts[1] <= today) {
+    return { route: 'daily', game: asGame(parts[2]), bonus: 'whosaid', date: parts[1] };
+  }
+  return { route: 'daily', game: asGame(parts[0] === 'daily' ? parts[1] : undefined), bonus: 'whosaid', date: today };
+}
+
+function pathFor(route: Route, game: GameKey, bonus: BonusKey, date: string): string {
+  if (route === 'admin') return '/admin';
+  if (route === 'unlimited') return `/unlimited/${game}`;
+  if (route === 'bonus') return `/bonus/${bonus}`;
+  if (route === 'archive') return '/archive';
+  return date === getLocalToday() ? `/daily/${game}` : `/archive/${date}/${game}`;
+}
+
+function archiveDates(): string[] {
+  const out: string[] = [];
+  const today = getLocalToday();
+  const d = new Date('2026-12-24T00:00:00Z');
+  while (d.toISOString().slice(0, 10) <= today) {
+    out.push(d.toISOString().slice(0, 10));
+    d.setUTCDate(d.getUTCDate() + 1);
+  }
+  return out.reverse();
 }
 
 function formatCountdownToMidnight(): string {
@@ -57,10 +92,12 @@ function formatCountdownToMidnight(): string {
 }
 
 export default function App() {
-  const [route, setRoute] = useState<Route>(initialRoute);
-  const [activeGame, setActiveGame] = useState<GameKey>('frame');
+  const [initialLoc] = useState<LocationState>(parseLocation);
+  const [route, setRoute] = useState<Route>(initialLoc.route);
+  const [activeGame, setActiveGame] = useState<GameKey>(initialLoc.game);
+  const [activeBonus, setActiveBonus] = useState<BonusKey>(initialLoc.bonus);
   const [transitionDir, setTransitionDir] = useState<'next' | 'prev'>('next');
-  const [dateStr, setDateStr] = useState(getLocalToday);
+  const [dateStr, setDateStr] = useState(initialLoc.date);
   const [countdown, setCountdown] = useState(formatCountdownToMidnight);
   const [movies, setMovies] = useState<CatalogMovie[]>([]);
   const [characters, setCharacters] = useState<CatalogCharacter[]>([]);
@@ -70,23 +107,54 @@ export default function App() {
   const [loadErr, setLoadErr] = useState('');
   const [user, setUser] = useState<PublicUser | null>(null);
   const [streaks, setStreaks] = useState<Record<string, StreakEntry>>(() => loadStreaks(getLocalToday()));
-  const [summary, setSummary] = useState<DailyResultsSummary>(() => loadDailySummary(getLocalToday()));
+  const [summary, setSummary] = useState<DailyResultsSummary>(() => loadDailySummary(initialLoc.date));
+  const [showAccountMenu, setShowAccountMenu] = useState(false);
+  const [unlimitedTally, setUnlimitedTally] = useState<Record<string, { played: number; won: number }>>({});
+  const unlimitedCache = useRef<Record<string, any>>({});
+  const unlimitedCounted = useRef<Set<string>>(new Set());
   const [showAuth, setShowAuth] = useState(false);
   const [showStreaks, setShowStreaks] = useState(false);
 
+  // True only while the player is viewing the day that was "today" when they
+  // arrived; opening yesterday from the archive must not bounce to today.
+  const viewingTodayRef = useRef(initialLoc.date === getLocalToday());
   const stageAnchorRef = useRef<HTMLDivElement>(null);
   const chatboxRef = useRef<BragChatboxHandle>(null);
 
-  const navigate = (r: Route) => {
+  const navigate = useCallback((r: Route, game: GameKey = activeGame, bonus: BonusKey = activeBonus, date: string = dateStr) => {
     setRoute(r);
-    const path = r === 'admin' ? '/admin' : r === 'unlimited' ? '/unlimited' : '/';
+    setActiveGame(game);
+    setActiveBonus(bonus);
+    setDateStr(date);
+    viewingTodayRef.current = date === getLocalToday();
+    setSummary(loadDailySummary(date));
+    const path = pathFor(r, game, bonus, date);
     if (window.location.pathname !== path) window.history.pushState({}, '', path);
-  };
+  }, [activeGame, activeBonus, dateStr]);
 
   useEffect(() => {
-    const onPop = () => setRoute(initialRoute());
-    window.addEventListener('pop', onPop);
-    return () => window.removeEventListener('pop', onPop);
+    if (!showAccountMenu) return;
+    const onDoc = (e: MouseEvent) => {
+      if (!(e.target as HTMLElement)?.closest?.('.account-menu-wrap')) setShowAccountMenu(false);
+    };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setShowAccountMenu(false); };
+    document.addEventListener('mousedown', onDoc);
+    document.addEventListener('keydown', onKey);
+    return () => { document.removeEventListener('mousedown', onDoc); document.removeEventListener('keydown', onKey); };
+  }, [showAccountMenu]);
+
+  useEffect(() => {
+    const onPop = () => {
+      const loc = parseLocation();
+      setRoute(loc.route);
+      setActiveGame(loc.game);
+      setActiveBonus(loc.bonus);
+      setDateStr(loc.date);
+      viewingTodayRef.current = loc.date === getLocalToday();
+      setSummary(loadDailySummary(loc.date));
+    };
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
   }, []);
 
   // Live countdown timer + automatic midnight date rollover
@@ -95,7 +163,8 @@ export default function App() {
       setCountdown(formatCountdownToMidnight());
       const nowDate = getLocalToday();
       setDateStr((prev) => {
-        if (prev !== nowDate) {
+        // Only roll over if the player is viewing "today" (not an archive day).
+        if (viewingTodayRef.current && prev !== nowDate && prev === prevDate(nowDate)) {
           setSummary(loadDailySummary(nowDate));
           setStreaks(loadStreaks(nowDate));
           return nowDate;
@@ -113,9 +182,11 @@ export default function App() {
       if (p.status !== 'won' && p.status !== 'lost') continue;
       if (next[k as GameKey]) continue;
       const st = p.state || {};
-      if (k === 'frame' || k === 'blur' || k === 'zoom') {
+      if (k === 'frame' || k === 'blur') {
         const guesses = Array.isArray(st.guesses) ? st.guesses.length : (p.score || p.maxScore);
-        next[k] = { status: p.status, guesses, max: p.maxScore || (k === 'frame' ? 7 : 6) };
+        next[k] = { status: p.status, guesses, max: k === 'frame' ? (p.maxScore || 7) : 6 };
+      } else if (k === 'boxoffice') {
+        next.boxoffice = { status: p.status, score: p.score, max: p.maxScore || 5 };
       } else if (k === 'trivia' || k === 'quote') {
         next[k] = { status: p.status, score: p.score, max: p.maxScore || (k === 'trivia' ? 10 : 5) };
       } else if (k === 'connections') {
@@ -185,16 +256,37 @@ export default function App() {
     return () => { active = false; };
   }, [dateStr, route]);
 
-  const loadUnlimited = useCallback(async (game: GameKey, exclude?: string) => {
+  const loadUnlimited = useCallback(async (game: GameKey, exclude?: string, force = false) => {
+    if (!force && unlimitedCache.current[game]) {
+      setUnlimitedData(unlimitedCache.current[game]);
+      return;
+    }
     setUnlimitedData(null);
     setLoadErr('');
     try {
       const q = exclude ? `&exclude=${encodeURIComponent(exclude)}` : '';
-      const data = await api<any>(`/api/unlimited/new?game=${game}${q}`);
-      setUnlimitedData({ game, ...data });
+      const data = await api<any>(`/api/unlimited/new?game=${game}&date=${getLocalToday()}${q}`);
+      const entry = { game, ...data };
+      unlimitedCache.current[game] = entry;
+      setUnlimitedData(entry);
     } catch (e: any) {
       setLoadErr(e.message || 'Could not load unlimited puzzle.');
     }
+  }, []);
+
+  const newUnlimitedRound = useCallback((game: GameKey) => {
+    const current = unlimitedCache.current[game];
+    loadUnlimited(game, current?.stateToken || current?.puzzleId, true);
+  }, [loadUnlimited]);
+
+  const recordUnlimitedResult = useCallback((game: GameKey, won: boolean) => {
+    const roundKey = `${game}:${unlimitedCache.current[game]?.stateToken || unlimitedCache.current[game]?.puzzleId || ''}`;
+    if (unlimitedCounted.current.has(roundKey)) return;
+    unlimitedCounted.current.add(roundKey);
+    setUnlimitedTally((prev) => {
+      const cur = prev[game] || { played: 0, won: 0 };
+      return { ...prev, [game]: { played: cur.played + 1, won: cur.won + (won ? 1 : 0) } };
+    });
   }, []);
 
   useEffect(() => {
@@ -208,12 +300,14 @@ export default function App() {
       setTransitionDir(nextIdx > curIdx ? 'next' : 'prev');
     }
     setActiveGame(target);
+    const path = pathFor(route === 'admin' || route === 'archive' ? 'daily' : route, target, activeBonus, dateStr);
+    if (window.location.pathname !== path) window.history.pushState({}, '', path);
     if (shouldScroll) {
       requestAnimationFrame(() => {
         stageAnchorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
       });
     }
-  }, [activeGame]);
+  }, [activeGame, route, activeBonus, dateStr]);
 
   const completedCount = GAME_META.filter((g) => Boolean(summary[g.key])).length;
   const allDone = route === 'daily' && completedCount === GAME_META.length;
@@ -246,8 +340,10 @@ export default function App() {
       if (summary[key]) continue;
       const st = loadDailyState<any>(dateStr, key) || daily?.progress?.[key]?.state;
       if (!st) continue;
-      if (key === 'frame' || key === 'blur' || key === 'zoom') {
+      if (key === 'frame' || key === 'blur') {
         if (Array.isArray(st.guesses) && st.guesses.length > 0) set.add(key);
+      } else if (key === 'boxoffice') {
+        if (Array.isArray(st.results) && st.results.length > 0) set.add(key);
       } else if (key === 'trivia' || key === 'quote') {
         if (st.answers && Object.keys(st.answers).length > 0) set.add(key);
       } else if (key === 'connections') {
@@ -263,12 +359,13 @@ export default function App() {
     const nextSummary = saveDailySummary(dateStr, { [key]: res });
     setSummary(nextSummary);
     recordGuessDist(key, status === 'won', res.guesses || score);
-    let nextStreaks = recordLocalStreak(key, dateStr, status === 'won');
-    // Only bump overall streak on a WIN (never on losses!)
-    if (status === 'won') {
-      nextStreaks = recordLocalStreak('overall', dateStr, true);
+    let nextStreaks = streaks;
+    if (dateStr === getLocalToday()) {
+      nextStreaks = recordLocalStreak(key, dateStr, status === 'won');
+      // Overall Gauntlet: recorded once all 7 are finished; won at 4+ game wins.
+      nextStreaks = recordOverallGauntlet(dateStr, nextSummary) || nextStreaks;
+      setStreaks(nextStreaks);
     }
-    setStreaks(nextStreaks);
     if (user) {
       try {
         const srv = await api<{ streaks: Record<string, any> }>('/api/daily/complete', {
@@ -303,13 +400,21 @@ export default function App() {
   const overallStreak = streaks.overall?.current || 0;
 
   const badgeForGame = (k: GameKey): GameBadgeState => {
+    if (route === 'unlimited') {
+      const t = unlimitedTally[k];
+      return { text: t ? `${t.won}/${t.played} won` : 'Endless', status: 'unplayed' };
+    }
     const s = summary[k];
-    if (!s) return { text: route === 'daily' ? 'Play' : 'Endless', status: 'unplayed' };
+    if (!s) return { text: 'Play', status: 'unplayed' };
+    if (k === 'boxoffice') {
+      const r = s as { status: 'won' | 'lost'; score: number; max: number };
+      return { text: `${r.score}/${r.max} duels`, status: r.status };
+    }
     if (k === 'blur') {
       const r = s as { status: 'won' | 'lost'; guesses: number; max: number };
-      return { text: r.status === 'won' ? `${r.guesses} ${r.guesses === 1 ? 'try' : 'tries'}` : 'Reveal', status: r.status };
+      return { text: r.status === 'won' ? `${r.guesses} tries` : 'gave up', status: r.status };
     }
-    if (k === 'frame' || k === 'zoom') {
+    if (k === 'frame') {
       const r = s as { status: 'won' | 'lost'; guesses: number; max: number };
       return { text: r.status === 'won' ? `${r.guesses}/${r.max}` : `X/${r.max}`, status: r.status };
     }
@@ -319,10 +424,10 @@ export default function App() {
     }
     if (k === 'connections') {
       const r = s as { status: 'won' | 'lost'; mistakes: number; solved: number };
-      return { text: r.status === 'won' ? `✓ ${r.mistakes}m` : `${r.solved}/4`, status: r.status };
+      return { text: `${r.solved}/4 groups`, status: r.status };
     }
     const r = s as { status: 'won' | 'lost'; attempts: number; locked: number };
-    return { text: r.status === 'won' ? `${r.attempts}/4` : `${r.locked}/5`, status: r.status };
+    return { text: r.status === 'won' ? `${r.attempts}/4 att.` : `${r.locked}/5 locked`, status: r.status };
   };
 
   const restored = (k: GameKey) => daily?.progress?.[k]?.state || null;
@@ -343,31 +448,56 @@ export default function App() {
               <BrandMarkIcon size={24} />
             </div>
             <div className="brand-text">
-              <div className="brand-title">Assemble <span>Daily</span></div>
-              <div className="brand-sub">Marvel Fan Games Arcade</div>
+              <div className="brand-title">Multiverse <span>Arcade</span></div>
+              <div className="brand-sub">The Daily Gauntlet · Marvel Fan Games</div>
             </div>
           </button>
 
           <nav className="nav-tabs" aria-label="Main navigation">
-            <button type="button" className={`nav-tab ${route === 'daily' ? 'active' : ''}`} onClick={() => navigate('daily')}>
+            <button type="button" className={`nav-tab ${route === 'daily' ? 'active' : ''}`} onClick={() => navigate('daily', activeGame, activeBonus, getLocalToday())}>
               <CalendarIcon size={14} /> Daily
             </button>
             <button type="button" className={`nav-tab ${route === 'unlimited' ? 'active' : ''}`} onClick={() => navigate('unlimited')}>
               <InfinityNavIcon size={15} /> Unlimited
             </button>
+            <button type="button" className={`nav-tab ${route === 'bonus' ? 'active' : ''}`} onClick={() => navigate('bonus')}>
+              <SparklesIcon size={14} /> Bonus
+            </button>
           </nav>
 
           <div className="header-actions">
-            <button type="button" className="streak-pill" onClick={() => setShowStreaks(true)} title="Stats, streaks & how to play" aria-label={`Overall streak ${overallStreak}. Open stats and guide`}>
-              <StreakFlameIcon size={14} /> {overallStreak}
+            <button type="button" className="streak-pill" onClick={() => setShowStreaks(true)} title="Gauntlet day streak: finish all 7 Daily games and win 4+ to extend it. Tap for stats & guide." aria-label={`Gauntlet day streak ${overallStreak} days. Finish all 7 Daily games and win at least 4 to extend it. Open stats and guide`}>
+              <StreakFlameIcon size={14} /> {overallStreak}<span className="streak-pill-label"> day streak</span>
             </button>
             <button type="button" className="btn btn-ghost btn-sm icon-btn" onClick={() => setShowStreaks(true)} aria-label="How to play and stats">
               <HelpIcon size={15} />
             </button>
             {user ? (
-              <button type="button" className="btn btn-ghost btn-sm" onClick={logout} title="Sign out">
-                {user.username} <LogOutIcon size={13} />
-              </button>
+              <div className="account-menu-wrap">
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  aria-haspopup="menu"
+                  aria-expanded={showAccountMenu}
+                  onClick={() => setShowAccountMenu((v) => !v)}
+                >
+                  {user.username} ▾
+                </button>
+                {showAccountMenu && (
+                  <div className="account-menu" role="menu">
+                    <div className="account-menu-head">
+                      <strong>{user.username}</strong>
+                      <span>Streaks sync to this account. No email on file — a forgotten password can&apos;t be reset.</span>
+                    </div>
+                    <button type="button" role="menuitem" className="account-menu-item" onClick={() => { setShowAccountMenu(false); setShowStreaks(true); }}>
+                      Stats &amp; guide
+                    </button>
+                    <button type="button" role="menuitem" className="account-menu-item danger" onClick={() => { setShowAccountMenu(false); logout(); }}>
+                      <LogOutIcon size={13} /> Sign out
+                    </button>
+                  </div>
+                )}
+              </div>
             ) : (
               <button type="button" className="btn btn-primary btn-sm" onClick={() => setShowAuth(true)}>
                 <UserPlusIcon size={14} /> Sign Up
@@ -381,73 +511,171 @@ export default function App() {
         <AdminPage onBack={() => navigate('daily')} />
       ) : (
         <main className="container">
-          {/* TOP BRAG CHATBOX */}
-          <BragChatbox
-            ref={chatboxRef}
-            dayNumber={daily?.dayNumber || 1}
-            dateStr={dateStr}
-            summary={summary}
-            overallStreak={overallStreak}
-            user={user}
-          />
-
-          <div className="day-banner">
-            <h1 className="day-title">
-              {route === 'daily' ? (
-                <>
-                  Today&apos;s Gauntlet
-                  <span className="day-badge">Day #{daily?.dayNumber || '—'} • {dateStr}</span>
-                </>
-              ) : (
-                <>
-                  Unlimited Arcade
-                  <span className="day-badge badge-unlimited">Practice Mode</span>
-                </>
-              )}
-            </h1>
-            <div className="day-meta">
-              {route === 'daily'
-                ? <>Next reset in <strong style={{ color: 'var(--gold)' }}>{countdown}</strong> • 7 daily games</>
-                : <>Endless random rounds across all 7 games • No streak impact</>}
+          <section className="gauntlet-banner" aria-label="The Daily Gauntlet">
+            <div className="gauntlet-banner-halftone" aria-hidden="true" />
+            <div className="gauntlet-banner-copy">
+              <div className="gauntlet-banner-eyebrow">Multiverse Arcade presents</div>
+              <h1 className="gauntlet-banner-title">The Daily <span>Gauntlet</span></h1>
+              <p className="gauntlet-banner-tag">7 Marvel fan games · 10 minutes · New every day</p>
+              <div className="gauntlet-banner-meta">
+                {route === 'daily' ? (
+                  <>
+                    <span className="day-badge">Day #{dayNumberForDate(dateStr)} • {dateStr}{dateStr !== getLocalToday() ? ' • Archive' : ''}</span>
+                    {dateStr === getLocalToday()
+                      ? <span>Next reset in <strong>{countdown}</strong></span>
+                      : <span>Archive day — streaks don&apos;t change</span>}
+                  </>
+                ) : route === 'archive' ? (
+                  <>
+                    <span className="day-badge badge-unlimited">Past Days Archive</span>
+                    <span>Every Gauntlet since Day #1 · Archive days don&apos;t change streaks</span>
+                  </>
+                ) : route === 'unlimited' ? (
+                  <>
+                    <span className="day-badge badge-unlimited">Unlimited Arcade</span>
+                    <span>Endless rounds, never today&apos;s Daily puzzle · No streak impact</span>
+                  </>
+                ) : (
+                  <>
+                    <span className="day-badge badge-unlimited">Bonus Games</span>
+                    <span>Extra mini-games · No streak impact</span>
+                  </>
+                )}
+              </div>
+              <p className="gauntlet-banner-how">
+                <strong>Daily</strong> is today&apos;s 7-game Gauntlet (win 4+ to extend your day streak).{' '}
+                <strong>Unlimited</strong> is endless practice. <strong>Bonus</strong> is extra mini-games.
+              </p>
             </div>
-          </div>
+            <div className="gauntlet-banner-side">
+              <div className="infinity-dots" aria-hidden="true">
+                {['#f5b731', '#3b82f6', '#e62429', '#a855f7', '#22c55e', '#fb923c', '#22d3ee'].map((c, i) => (
+                  <span key={i} className="infinity-dot" style={{ background: c, boxShadow: `0 0 12px ${c}` }} />
+                ))}
+              </div>
+              {route === 'daily' && !allDone && (
+                <button type="button" className="btn btn-gold gauntlet-play-btn" onClick={() => selectGame(activeGame, true)}>
+                  ▶ Play {activeMeta.shortLabel}
+                </button>
+              )}
+              {route === 'daily' && (
+                <button type="button" className="archive-link" onClick={() => navigate('archive')}>
+                  Browse past days →
+                </button>
+              )}
+              {route === 'daily' && (
+                <label className="archive-picker">
+                  <span>Past days</span>
+                  <input
+                    type="date"
+                    value={dateStr}
+                    min="2026-12-24"
+                    max={getLocalToday()}
+                    aria-label="Play a past day from the archive"
+                    onChange={(e) => { if (e.target.value) navigate('daily', activeGame, activeBonus, e.target.value); }}
+                  />
+                </label>
+              )}
+            </div>
+          </section>
 
           {allDone && (
             <GauntletCompleteBanner
-              dayNumber={daily?.dayNumber || 1}
+              dayNumber={dayNumberForDate(dateStr)}
               summary={summary}
               overallStreak={overallStreak}
               onBragFull={handleBragFull}
             />
           )}
 
-          {/* GAUNTLET PROGRESS RAIL */}
-          <div ref={stageAnchorRef} className="stage-anchor" />
-          <GameStepper
-            route={route}
-            activeGame={activeGame}
-            completedCount={completedCount}
-            inProgressKeys={inProgressKeys}
-            badgeForGame={badgeForGame}
-            onSelect={(k) => selectGame(k, false)}
-          />
+          {route === 'archive' ? null : route === 'bonus' ? (
+            <>
+              <div className="bonus-grid" role="tablist" aria-label="Bonus games">
+                {BONUS_META.map((b) => {
+                  const BIcon = b.Icon;
+                  return (
+                    <button
+                      key={b.key}
+                      type="button"
+                      role="tab"
+                      aria-selected={activeBonus === b.key}
+                      className={`bonus-card ${activeBonus === b.key ? 'active' : ''}`}
+                      style={{ '--pill-accent': b.accent } as React.CSSProperties}
+                      onClick={() => navigate('bonus', activeGame, b.key, dateStr)}
+                    >
+                      <BIcon size={22} accent={b.accent} />
+                      <strong>{b.label}</strong>
+                      <span>{b.desc}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              <BonusGame key={activeBonus} game={activeBonus} />
+            </>
+          ) : (
+            <>
+              <div ref={stageAnchorRef} className="stage-anchor" />
+              <GameStepper
+                route={route}
+                activeGame={activeGame}
+                completedCount={completedCount}
+                inProgressKeys={inProgressKeys}
+                badgeForGame={badgeForGame}
+                onSelect={(k) => selectGame(k, false)}
+              />
+            </>
+          )}
 
-          {loadErr && (
+          {loadErr && route !== 'archive' && (
             <div role="alert" className="alert-banner">
               {loadErr}
             </div>
           )}
 
-          {loading ? (
+          {route === 'archive' ? (
+            <section className="card archive-card" aria-label="Past days archive">
+              <h2 className="game-title">Past Days Archive</h2>
+              <p className="game-desc">
+                Replay any Daily Gauntlet since Day #1 (2026-12-24). Archive days are for fun and
+                bragging rights — they never change your streaks.
+              </p>
+              <div className="archive-list">
+                {archiveDates().map((d) => (
+                  <div key={d} className="archive-day">
+                    <div className="archive-day-head">
+                      <strong>Day #{dayNumberForDate(d)}</strong>
+                      <span>{d}{d === getLocalToday() ? ' · Today' : ''}</span>
+                    </div>
+                    <div className="archive-day-games">
+                      {GAME_META.map((g) => (
+                        <button
+                          key={g.key}
+                          type="button"
+                          className="archive-game-link"
+                          style={{ '--pill-accent': g.accent } as React.CSSProperties}
+                          onClick={() => navigate('daily', g.key, activeBonus, d)}
+                        >
+                          {g.shortLabel}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </section>
+          ) : route === 'bonus' ? null : loading ? (
             <div className="card game-card loading-card" style={{ '--game-accent': activeMeta.accent, '--game-accent-soft': activeMeta.accentSoft } as React.CSSProperties}>
               <div className="loading-orb">
                 <activeMeta.Icon size={28} accent={activeMeta.accent} />
               </div>
-              <div>Assembling today&apos;s challenges...</div>
+              <div>Assembling {route === 'unlimited' ? 'an endless round' : 'today’s challenges'}...</div>
             </div>
           ) : (
             <div
-              key={`${route}-${activeGame}`}
+              key={`${route}-${activeGame}-${dateStr}`}
+              id="game-panel"
+              role="tabpanel"
+              aria-labelledby={`game-tab-${activeGame}`}
               className={`game-stage slide-${transitionDir}`}
             >
               {route === 'daily' && daily ? (
@@ -456,7 +684,7 @@ export default function App() {
                     <FrameGame
                       mode="daily"
                       dateStr={dateStr}
-                      dayNumber={daily.dayNumber}
+                      dayNumber={dayNumberForDate(dateStr)}
                       movies={movies}
                       initialData={daily.frame}
                       restoredState={restored('frame')}
@@ -472,28 +700,26 @@ export default function App() {
                       variant="blur"
                       mode="daily"
                       dateStr={dateStr}
-                      dayNumber={daily.dayNumber}
+                      dayNumber={dayNumberForDate(dateStr)}
                       characters={characters}
                       initialData={daily.blur}
                       restoredState={restored('blur')}
-                      onComplete={(r, st) => finishDailyGame('blur', r, st, r.status, r.status === 'won' ? r.guesses : 0, r.max)}
+                      onComplete={(r, st) => finishDailyGame('blur', r, st, r.status, r.guesses, r.max)}
                       onNextGame={() => goNextGame('blur')}
                       nextGame={nextMeta}
                       allDone={allDone}
                       onBragFull={handleBragFull}
                     />
                   )}
-                  {activeGame === 'zoom' && daily.zoom && (
-                    <HeroRevealGame
-                      variant="zoom"
+                  {activeGame === 'boxoffice' && daily.boxoffice && (
+                    <BoxOfficeGame
                       mode="daily"
                       dateStr={dateStr}
-                      dayNumber={daily.dayNumber}
-                      characters={characters}
-                      initialData={daily.zoom}
-                      restoredState={restored('zoom')}
-                      onComplete={(r, st) => finishDailyGame('zoom', r, st, r.status, r.status === 'won' ? r.guesses : 0, r.max)}
-                      onNextGame={() => goNextGame('zoom')}
+                      dayNumber={dayNumberForDate(dateStr)}
+                      initialData={daily.boxoffice}
+                      restoredState={restored('boxoffice')}
+                      onComplete={(r, st) => finishDailyGame('boxoffice', r, st, r.status, r.score, r.max)}
+                      onNextGame={() => goNextGame('boxoffice')}
                       nextGame={nextMeta}
                       allDone={allDone}
                       onBragFull={handleBragFull}
@@ -503,8 +729,9 @@ export default function App() {
                     <TriviaGame
                       mode="daily"
                       dateStr={dateStr}
-                      dayNumber={daily.dayNumber}
+                      dayNumber={dayNumberForDate(dateStr)}
                       questions={daily.trivia}
+                      stateToken={daily.triviaStateToken}
                       restoredState={restored('trivia')}
                       onComplete={(r, st) => finishDailyGame('trivia', r, st, r.status, r.score, r.max)}
                       onNextGame={() => goNextGame('trivia')}
@@ -517,8 +744,9 @@ export default function App() {
                     <QuoteGame
                       mode="daily"
                       dateStr={dateStr}
-                      dayNumber={daily.dayNumber}
+                      dayNumber={dayNumberForDate(dateStr)}
                       quotes={daily.quotes}
+                      stateToken={daily.quoteStateToken}
                       restoredState={restored('quote')}
                       onComplete={(r, st) => finishDailyGame('quote', r, st, r.status, r.score, r.max)}
                       onNextGame={() => goNextGame('quote')}
@@ -531,7 +759,7 @@ export default function App() {
                     <ConnectionsGame
                       mode="daily"
                       dateStr={dateStr}
-                      dayNumber={daily.dayNumber}
+                      dayNumber={dayNumberForDate(dateStr)}
                       initialData={daily.connections}
                       restoredState={restored('connections')}
                       onComplete={(r, st) => finishDailyGame('connections', r, st, r.status, r.solved, 4)}
@@ -545,7 +773,7 @@ export default function App() {
                     <TimelineGame
                       mode="daily"
                       dateStr={dateStr}
-                      dayNumber={daily.dayNumber}
+                      dayNumber={dayNumberForDate(dateStr)}
                       initialData={daily.timeline}
                       restoredState={restored('timeline')}
                       onComplete={(r, st) => finishDailyGame('timeline', r, st, r.status, r.locked, 5)}
@@ -567,25 +795,41 @@ export default function App() {
                 ) : (
                   <>
                     {activeGame === 'frame' && (
-                      <FrameGame mode="unlimited" dateStr={dateStr} movies={movies} initialData={unlimitedData} onNewRound={() => loadUnlimited('frame', unlimitedData.puzzleId)} />
+                      <FrameGame mode="unlimited" dateStr={dateStr} movies={movies} initialData={unlimitedData}
+                        onNewRound={() => newUnlimitedRound('frame')}
+                        onComplete={(r) => recordUnlimitedResult('frame', r.status === 'won')} />
                     )}
                     {activeGame === 'blur' && (
-                      <HeroRevealGame variant="blur" mode="unlimited" dateStr={dateStr} characters={characters} initialData={unlimitedData} onNewRound={() => loadUnlimited('blur', unlimitedData.puzzleId)} />
+                      <HeroRevealGame variant="blur" mode="unlimited" dateStr={dateStr} characters={characters} initialData={unlimitedData}
+                        onNewRound={() => newUnlimitedRound('blur')}
+                        onComplete={(r) => recordUnlimitedResult('blur', r.status === 'won')} />
                     )}
-                    {activeGame === 'zoom' && (
-                      <HeroRevealGame variant="zoom" mode="unlimited" dateStr={dateStr} characters={characters} initialData={unlimitedData} onNewRound={() => loadUnlimited('zoom', unlimitedData.puzzleId)} />
+                    {activeGame === 'boxoffice' && (
+                      <BoxOfficeGame mode="unlimited" dateStr={dateStr} initialData={unlimitedData}
+                        onNewRound={() => newUnlimitedRound('boxoffice')}
+                        onComplete={(r) => recordUnlimitedResult('boxoffice', r.status === 'won')} />
                     )}
                     {activeGame === 'trivia' && (
-                      <TriviaGame mode="unlimited" dateStr={dateStr} questions={unlimitedData.questions || []} onNewRound={() => loadUnlimited('trivia')} />
+                      <TriviaGame mode="unlimited" dateStr={dateStr} questions={unlimitedData.questions || []}
+                        stateToken={unlimitedData.stateToken} puzzleId={unlimitedData.puzzleId}
+                        onNewRound={() => newUnlimitedRound('trivia')}
+                        onComplete={(r) => recordUnlimitedResult('trivia', r.status === 'won')} />
                     )}
                     {activeGame === 'quote' && (
-                      <QuoteGame mode="unlimited" dateStr={dateStr} quotes={unlimitedData.quotes || []} onNewRound={() => loadUnlimited('quote')} />
+                      <QuoteGame mode="unlimited" dateStr={dateStr} quotes={unlimitedData.quotes || []}
+                        stateToken={unlimitedData.stateToken} puzzleId={unlimitedData.puzzleId}
+                        onNewRound={() => newUnlimitedRound('quote')}
+                        onComplete={(r) => recordUnlimitedResult('quote', r.status === 'won')} />
                     )}
                     {activeGame === 'connections' && (
-                      <ConnectionsGame mode="unlimited" dateStr={dateStr} initialData={unlimitedData} onNewRound={() => loadUnlimited('connections', unlimitedData.puzzleId)} />
+                      <ConnectionsGame mode="unlimited" dateStr={dateStr} initialData={unlimitedData}
+                        onNewRound={() => newUnlimitedRound('connections')}
+                        onComplete={(r) => recordUnlimitedResult('connections', r.status === 'won')} />
                     )}
                     {activeGame === 'timeline' && (
-                      <TimelineGame mode="unlimited" dateStr={dateStr} initialData={unlimitedData} onNewRound={() => loadUnlimited('timeline', unlimitedData.puzzleId)} />
+                      <TimelineGame mode="unlimited" dateStr={dateStr} initialData={unlimitedData}
+                        onNewRound={() => newUnlimitedRound('timeline')}
+                        onComplete={(r) => recordUnlimitedResult('timeline', r.status === 'won')} />
                     )}
                   </>
                 )
@@ -593,15 +837,41 @@ export default function App() {
             </div>
           )}
 
-          {/* TOUCH-FRIENDLY PREV / NEXT GAME STEPPER */}
-          <PrevNextBar
-            activeGame={activeGame}
-            route={route}
-            onSelect={(k) => selectGame(k, true)}
-          />
+          {(route === 'daily' || route === 'unlimited') && (
+            <PrevNextBar
+              activeGame={activeGame}
+              route={route}
+              onSelect={(k) => selectGame(k, true)}
+            />
+          )}
+
+          {route === 'daily' && (
+            <BragChatbox
+              ref={chatboxRef}
+              dayNumber={dayNumberForDate(dateStr)}
+              dateStr={dateStr}
+              summary={summary}
+              overallStreak={overallStreak}
+              user={user}
+            />
+          )}
 
           <footer className="footer">
-            <strong>Assemble Daily</strong> — Unofficial fan-made Marvel trivia &amp; guessing arcade. Not affiliated with Marvel Studios or Disney.
+            <div>
+              <strong>Multiverse Arcade</strong> (formerly Multiverse Arcade) — Unofficial fan-made Marvel trivia &amp; guessing arcade.
+              Not affiliated with Marvel Studios or Disney.
+            </div>
+            <nav className="footer-links" aria-label="About and privacy">
+              <a href="/archive" onClick={(e) => { e.preventDefault(); navigate('archive'); }}>Past days</a>
+              <a href="/bonus" onClick={(e) => { e.preventDefault(); navigate('bonus'); }}>Bonus games</a>
+              <button type="button" onClick={() => setShowStreaks(true)}>How to play &amp; streak rules</button>
+            </nav>
+            <p className="footer-privacy">
+              <strong>About &amp; privacy:</strong> Accounts are username + password only (no email, so no
+              password reset) and exist to sync streaks. Guest brags post under the alias you type.
+              Game progress is stored in your browser; signed-in progress and chat messages are stored
+              on the server. No ads, no tracking pixels, no selling data.
+            </p>
           </footer>
         </main>
       )}

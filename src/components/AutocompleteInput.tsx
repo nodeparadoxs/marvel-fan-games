@@ -1,10 +1,9 @@
-import React, { useMemo, useState, useRef, useEffect } from 'react';
+import React, { useMemo, useState, useRef, useEffect, useCallback, useId } from 'react';
+import { createPortal } from 'react-dom';
 
-export interface AcOption {
-  id: string;
-  label: string;
-  meta?: string;
-}
+export type { AcOption } from '../lib/search';
+import { filterAcOptions, exactAcMatch, type AcOption } from '../lib/search';
+export { filterAcOptions, exactAcMatch };
 
 interface Props {
   options: AcOption[];
@@ -12,104 +11,118 @@ interface Props {
   disabled?: boolean;
   onSelect: (opt: AcOption) => void;
   buttonLabel?: string;
+  /** Word used in the "no match" hint, e.g. "movie or show" / "hero". */
+  noun?: string;
 }
 
-export function AutocompleteInput({ options, placeholder, disabled, onSelect, buttonLabel = 'Guess' }: Props) {
+/**
+ * Autocomplete whose dropdown is rendered in a portal with fixed positioning,
+ * so it can never be clipped by the game card's overflow:hidden (the mobile
+ * "red sliver" bug) and stays fully visible/scrollable above the iPhone
+ * keyboard. Tapping a suggestion guesses immediately; Enter guesses an exact
+ * match (or the highlighted suggestion). Unrecognized text can never submit:
+ * Guess is disabled with a clear "no match" hint instead of failing silently.
+ */
+export function AutocompleteInput({ options, placeholder, disabled, onSelect, buttonLabel = 'Guess', noun = 'title' }: Props) {
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState(false);
-  const [chosen, setChosen] = useState<AcOption | null>(null);
   const [highlight, setHighlight] = useState(0);
-  const [openUp, setOpenUp] = useState(false);
-  const [maxHeight, setMaxHeight] = useState(260);
+  const [rect, setRect] = useState<{ left: number; width: number; top: number; bottom: number } | null>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const listId = useId().replace(/[:]/g, '');
 
-  useEffect(() => {
-    const onDoc = (e: MouseEvent) => {
-      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) setOpen(false);
-    };
-    document.addEventListener('mousedown', onDoc);
-    return () => document.removeEventListener('mousedown', onDoc);
+  const filtered = useMemo(() => filterAcOptions(options, query), [options, query]);
+  const exact = useMemo(() => exactAcMatch(options, query), [options, query]);
+  const trimmed = query.trim();
+  const noMatch = Boolean(trimmed) && filtered.length === 0;
+  const canSubmit = !disabled && Boolean(exact);
+
+  const updateRect = useCallback(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    setRect({ left: r.left, width: r.width, top: r.top, bottom: r.bottom });
   }, []);
 
   useEffect(() => {
-    if (!open || !wrapRef.current) return;
-    const updatePosition = () => {
-      if (!wrapRef.current) return;
-      const rect = wrapRef.current.getBoundingClientRect();
-      const spaceBelow = window.innerHeight - rect.bottom - 16;
-      const spaceAbove = rect.top - 16;
-      if (spaceBelow < 210 && spaceAbove > spaceBelow) {
-        setOpenUp(true);
-        setMaxHeight(Math.max(140, Math.min(280, spaceAbove)));
-      } else {
-        setOpenUp(false);
-        setMaxHeight(Math.max(140, Math.min(280, spaceBelow)));
-      }
-    };
-    updatePosition();
-    window.addEventListener('resize', updatePosition);
-    window.addEventListener('scroll', updatePosition, true);
+    if (!open) return;
+    updateRect();
+    const onScroll = () => updateRect();
+    window.addEventListener('resize', updateRect);
+    window.addEventListener('scroll', onScroll, true);
+    window.visualViewport?.addEventListener('resize', updateRect);
+    window.visualViewport?.addEventListener('scroll', updateRect);
     return () => {
-      window.removeEventListener('resize', updatePosition);
-      window.removeEventListener('scroll', updatePosition, true);
+      window.removeEventListener('resize', updateRect);
+      window.removeEventListener('scroll', onScroll, true);
+      window.visualViewport?.removeEventListener('resize', updateRect);
+      window.visualViewport?.removeEventListener('scroll', updateRect);
     };
-  }, [open, query]);
+  }, [open, query, updateRect]);
 
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return options.slice(0, 12);
-    const starts: AcOption[] = [];
-    const contains: AcOption[] = [];
-    for (const o of options) {
-      const hay = o.label.toLowerCase();
-      if (hay.startsWith(q) || hay.split(/[\s:-]+/).some((w) => w.startsWith(q))) {
-        starts.push(o);
-      } else if (hay.includes(q) || (o.meta && o.meta.toLowerCase().includes(q))) {
-        contains.push(o);
-      }
-    }
-    return [...starts, ...contains].slice(0, 16);
-  }, [options, query]);
+  useEffect(() => {
+    const onDoc = (e: MouseEvent | TouchEvent) => {
+      const t = e.target as Node;
+      if (wrapRef.current?.contains(t)) return;
+      if ((t as HTMLElement)?.closest?.(`[data-ac-list="${listId}"]`)) return;
+      setOpen(false);
+    };
+    document.addEventListener('mousedown', onDoc);
+    document.addEventListener('touchstart', onDoc);
+    return () => {
+      document.removeEventListener('mousedown', onDoc);
+      document.removeEventListener('touchstart', onDoc);
+    };
+  }, [listId]);
 
-  const choose = (opt: AcOption) => {
-    setChosen(opt);
-    setQuery(opt.label);
-    setOpen(false);
-  };
-
-  const submit = (explicit?: AcOption) => {
-    const trimmed = query.trim();
-    if (!explicit && !chosen && !trimmed) return;
-    const exactMatch = !explicit && !chosen
-      ? filtered.find((o) => o.label.toLowerCase() === trimmed.toLowerCase()) || null
-      : null;
-    const target = explicit || chosen || exactMatch || (trimmed ? filtered[highlight] || filtered[0] : null);
-    if (!target || disabled) return;
-    onSelect(target);
+  const submit = (opt: AcOption) => {
+    if (disabled) return;
+    // Synchronous guard (window-scoped so it survives remounts): rapid
+    // double-Enter/tap must not burn two guesses while busy state flushes.
+    const now = Date.now();
+    const w = window as unknown as { __acLastSubmit?: number };
+    if (now - (w.__acLastSubmit || 0) < 900) return;
+    w.__acLastSubmit = now;
+    onSelect(opt);
     setQuery('');
-    setChosen(null);
     setOpen(false);
     setHighlight(0);
   };
 
-  const canSubmit = !disabled && (Boolean(chosen) || Boolean(query.trim()));
+  // Prefer opening upward when the keyboard leaves little room below,
+  // so the list never hides behind the keyboard or the guess tracker.
+  const viewportH = typeof window !== 'undefined' ? (window.visualViewport?.height || window.innerHeight) : 800;
+  const spaceBelow = rect ? viewportH - rect.bottom - 12 : 0;
+  const spaceAbove = rect ? rect.top - 12 : 0;
+  const openUp = spaceBelow < 220 && spaceAbove > spaceBelow;
+  const maxHeight = Math.max(120, Math.min(300, openUp ? spaceAbove : spaceBelow));
+
+  const showList = open && !disabled && filtered.length > 0 && rect;
 
   return (
     <div className="ac-wrap" ref={wrapRef}>
       <div className="ac-row">
         <input
+          ref={inputRef}
           className="ac-input"
           type="text"
           value={query}
           disabled={disabled}
           placeholder={placeholder}
           role="combobox"
-          aria-expanded={open && filtered.length > 0}
+          aria-expanded={Boolean(showList)}
+          aria-controls={listId}
           aria-autocomplete="list"
-          onFocus={() => setOpen(true)}
+          aria-activedescendant={showList ? `${listId}-${highlight}` : undefined}
+          autoComplete="off"
+          autoCorrect="off"
+          autoCapitalize="off"
+          spellCheck={false}
+          enterKeyHint="go"
+          onFocus={() => { setOpen(true); updateRect(); }}
           onChange={(e) => {
             setQuery(e.target.value);
-            setChosen(null);
             setOpen(true);
             setHighlight(0);
           }}
@@ -123,45 +136,66 @@ export function AutocompleteInput({ options, placeholder, disabled, onSelect, bu
               setHighlight((h) => Math.max(0, h - 1));
             } else if (e.key === 'Enter') {
               e.preventDefault();
-              if (!query.trim() && !chosen) return;
-              if (chosen) submit(chosen);
-              else if (open && filtered[highlight]) choose(filtered[highlight]);
-              else submit();
+              if (exact) submit(exact);
+              else if (open && filtered[highlight]) submit(filtered[highlight]);
             } else if (e.key === 'Escape') {
               setOpen(false);
             }
           }}
         />
-        <button className="btn btn-primary" type="button" disabled={!canSubmit} onClick={() => submit()}>
+        <button
+          className="btn btn-primary ac-guess-btn"
+          type="button"
+          disabled={!canSubmit}
+          title={canSubmit ? undefined : trimmed ? `No exact ${noun} match — pick a suggestion` : `Type a ${noun} first`}
+          onClick={() => { if (exact) submit(exact); }}
+        >
           {buttonLabel}
         </button>
       </div>
-      {chosen && (
-        <div style={{ fontSize: 11, color: 'var(--gold)', marginTop: 4, paddingLeft: 4 }}>
-          Selected: <strong>{chosen.label}</strong> — click <strong>{buttonLabel}</strong> or press Enter to submit.
+      {noMatch && (
+        <div className="ac-hint ac-hint-error" role="status">
+          No match for “{trimmed}” — check the spelling or pick a {noun} from the list.
         </div>
       )}
-      {open && !disabled && filtered.length > 0 && (
+      {!noMatch && trimmed && !exact && filtered.length > 0 && (
+        <div className="ac-hint" role="status">
+          Tap a suggestion to guess, or finish typing the exact {noun}.
+        </div>
+      )}
+      {showList && createPortal(
         <div
-          className={`ac-list ${openUp ? 'ac-list-up' : ''}`}
-          style={{ maxHeight }}
+          id={listId}
+          data-ac-list={listId}
+          className="ac-list ac-list-portal"
           role="listbox"
+          style={{
+            left: rect.left,
+            width: rect.width,
+            maxHeight,
+            ...(openUp
+              ? { bottom: Math.max(8, viewportH - rect.top + 6) }
+              : { top: rect.bottom + 6 }),
+          }}
         >
           {filtered.map((opt, idx) => (
             <button
               key={opt.id}
+              id={`${listId}-${idx}`}
               type="button"
               role="option"
               aria-selected={idx === highlight}
               className={`ac-item ${idx === highlight ? 'selected' : ''}`}
               onMouseEnter={() => setHighlight(idx)}
-              onClick={() => choose(opt)}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => submit(opt)}
             >
               <span>{opt.label}</span>
               {opt.meta && <span className="ac-item-meta">{opt.meta}</span>}
             </button>
           ))}
-        </div>
+        </div>,
+        document.body,
       )}
     </div>
   );

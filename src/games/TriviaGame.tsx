@@ -3,11 +3,11 @@ import { CheckCircle2, XCircle } from 'lucide-react';
 import { TriviaIcon, ResetIcon, CopyIcon, CheckBadgeIcon, type GameMeta } from '../components/Icons';
 import { NextGameButton } from '../components/GameFlow';
 import { api } from '../lib/api';
-import { loadDailyState, saveDailyState, buildGameShareText } from '../lib/storage';
+import { loadDailyState, saveDailyState, buildGameShareText, confirmDiscardRound, loadUnlimitedState, saveUnlimitedState } from '../lib/storage';
 
 interface TriviaQ { id: string; tier: 'easy' | 'medium' | 'hard' | 'deep'; question: string; options: string[]; franchise: string; }
 interface AnswerRec { picked: number; correctIndex: number; correct: boolean; explanation: string; }
-interface TriviaState { index: number; answers: Record<string, AnswerRec>; finished: boolean; }
+interface TriviaState { index: number; answers: Record<string, AnswerRec>; finished: boolean; stateToken?: string; }
 
 interface Props {
   mode: 'daily' | 'unlimited';
@@ -15,6 +15,8 @@ interface Props {
   dayNumber?: number;
   questions: TriviaQ[];
   restoredState?: TriviaState | null;
+  stateToken?: string;
+  puzzleId?: string;
   onComplete?: (res: { status: 'won' | 'lost'; score: number; max: number }, state: TriviaState) => void;
   onNewRound?: () => void;
   onNextGame?: () => void;
@@ -25,12 +27,17 @@ interface Props {
 
 const TIER_LABELS = { easy: 'Easy', medium: 'Medium', hard: 'Hard', deep: 'Deep Knowledge' };
 
-export function TriviaGame({ mode, dateStr, dayNumber = 1, questions, restoredState, onComplete, onNewRound, onNextGame, nextGame, allDone, onBragFull }: Props) {
+export function TriviaGame({ mode, dateStr, dayNumber = 1, questions, restoredState, stateToken, puzzleId, onComplete, onNewRound, onNextGame, nextGame, allDone, onBragFull }: Props) {
+  const roundKey = stateToken || puzzleId || '';
   const getInitial = (): TriviaState => {
     if (mode === 'daily') {
-      return loadDailyState<TriviaState>(dateStr, 'trivia') || (restoredState && restoredState.answers ? restoredState : { index: 0, answers: {}, finished: false });
+      const saved = loadDailyState<TriviaState>(dateStr, 'trivia') || (restoredState && restoredState.answers ? restoredState : null);
+      if (saved && (saved.stateToken || saved.finished || Object.keys(saved.answers).length === 0)) {
+        return { ...saved, stateToken: saved.stateToken || stateToken };
+      }
+      return { index: 0, answers: {}, finished: false, stateToken };
     }
-    return { index: 0, answers: {}, finished: false };
+    return loadUnlimitedState<TriviaState>('trivia', roundKey) || { index: 0, answers: {}, finished: false, stateToken: roundKey };
   };
 
   const [state, setState] = useState<TriviaState>(getInitial);
@@ -44,6 +51,8 @@ export function TriviaGame({ mode, dateStr, dayNumber = 1, questions, restoredSt
     setCopied(false);
   }, [mode, dateStr, questions[0]?.id, restoredState?.finished]);
 
+  useEffect(() => { if (mode === 'unlimited') saveUnlimitedState('trivia', roundKey, state); }, [mode, roundKey, state]);
+
   const current = questions[state.index];
   const curAns = current ? state.answers[current.id] : undefined;
   const totalCorrect = Object.values(state.answers).filter((a) => a.correct).length;
@@ -55,14 +64,14 @@ export function TriviaGame({ mode, dateStr, dayNumber = 1, questions, restoredSt
     try {
       const endpoint = mode === 'daily' ? '/api/daily/guess' : '/api/unlimited/guess';
       const payload = mode === 'daily'
-        ? { game: 'trivia', date: dateStr, questionId: current.id, optionIndex }
-        : { game: 'trivia', questionId: current.id, optionIndex };
+        ? { game: 'trivia', date: dateStr, questionId: current.id, optionIndex, stateToken: state.stateToken }
+        : { game: 'trivia', questionId: current.id, optionIndex, puzzleId: state.stateToken, stateToken: state.stateToken };
       const res = await api<any>(endpoint, { method: 'POST', body: JSON.stringify(payload) });
       const nextAnswers = {
         ...state.answers,
         [current.id]: { picked: optionIndex, correctIndex: res.correctIndex, correct: res.correct, explanation: res.explanation },
       };
-      const next: TriviaState = { ...state, answers: nextAnswers };
+      const next: TriviaState = { ...state, answers: nextAnswers, stateToken: res.stateToken || state.stateToken };
       setState(next);
       if (mode === 'daily') saveDailyState(dateStr, 'trivia', next);
     } catch (e: any) {
@@ -103,12 +112,12 @@ export function TriviaGame({ mode, dateStr, dayNumber = 1, questions, restoredSt
           <h2 className="game-title game-title-row">
             <span className="game-title-icon"><TriviaIcon size={22} accent="#a855f7" /></span> MCU Trivia
           </h2>
-          <p className="game-desc">10 questions daily: <strong>3 Easy</strong>, <strong>3 Medium</strong>, <strong>3 Hard</strong>, <strong>1 Deep Knowledge</strong>.</p>
+          <p className="game-desc">{mode === 'daily' ? '10 questions today' : '10 questions per set'}: <strong>3 Easy</strong>, <strong>3 Medium</strong>, <strong>3 Hard</strong>, <strong>1 Deep Knowledge</strong>. Score <strong>6+</strong> to win.</p>
         </div>
         <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-          <span className="streak-pill" style={{ cursor: 'default' }}>Score: {totalCorrect}/{questions.length}</span>
+          <span className="streak-pill" style={{ cursor: 'default' }}>Score: {totalCorrect}/{Object.keys(state.answers).length} so far</span>
           {mode === 'unlimited' && (
-            <button className="btn btn-ghost btn-sm" type="button" onClick={onNewRound}><ResetIcon size={14} /> New Set</button>
+            <button className="btn btn-ghost btn-sm" type="button" onClick={() => { if (confirmDiscardRound(!state.finished && Object.keys(state.answers).length > 0, 'Trivia set')) onNewRound?.(); }}><ResetIcon size={14} /> New Set</button>
           )}
         </div>
       </div>
@@ -196,6 +205,8 @@ export function TriviaGame({ mode, dateStr, dayNumber = 1, questions, restoredSt
                 >
                   <strong style={{ color: 'var(--gold)', marginRight: 8 }} aria-hidden="true">{letter}.</strong>
                   <span>{opt}</span>
+                  {curAns && idx === curAns.correctIndex && <span aria-hidden="true"> ✓</span>}
+                  {curAns && idx === curAns.picked && idx !== curAns.correctIndex && <span aria-hidden="true"> ✕</span>}
                 </button>
               );
             })}
@@ -204,7 +215,7 @@ export function TriviaGame({ mode, dateStr, dayNumber = 1, questions, restoredSt
           {curAns && (
             <div style={{ marginTop: 14, padding: 13, borderRadius: 12, background: curAns.correct ? 'var(--green-soft)' : 'var(--red-soft)', border: `1px solid ${curAns.correct ? 'rgba(34,197,94,0.4)' : 'rgba(230,36,41,0.4)'}` }}>
               <div style={{ fontWeight: 800, fontSize: 13, marginBottom: 3 }}>
-                {curAns.correct ? '✓ Correct!' : '✕ Not quite!'}
+                {curAns.correct ? `✓ Correct — ${current.options[curAns.correctIndex]}` : `✕ Not quite — correct answer: ${current.options[curAns.correctIndex]}`}
               </div>
               <div style={{ fontSize: 13, color: 'var(--text)' }}>{curAns.explanation}</div>
               <button className="btn btn-primary btn-sm" type="button" style={{ marginTop: 10 }} onClick={nextQuestion}>

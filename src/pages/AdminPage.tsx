@@ -28,13 +28,12 @@ export function AdminPage({ onBack }: { onBack: () => void }) {
   const [dayData, setDayData] = useState<any>(null);
   const [ovFrame, setOvFrame] = useState('');
   const [ovBlur, setOvBlur] = useState('');
-  const [ovZoom, setOvZoom] = useState('');
   const [ovConn, setOvConn] = useState('');
   const [ovTime, setOvTime] = useState('');
 
   // Add forms
-  const [newMov, setNewMov] = useState({ title: '', year: 2025, mediaType: 'movie', phase: 'Phase 5', frame1Url: '', frame1Hint: '', frame2Url: '', frame2Hint: '' });
-  const [newChar, setNewChar] = useState({ name: '', actor: '', team: 'Avengers', imageUrl: '', hint: '' });
+  const [newMov, setNewMov] = useState({ title: '', year: 2025, mediaType: 'movie', phase: 'Phase 5', frame1Url: '', frame1Hint: '', frame2Url: '', frame2Hint: '', frame1ContainsTitleCharacter: false, frame2ContainsTitleCharacter: false, frame1Brightness: '', frame2Brightness: '', curationNote: '' });
+  const [newChar, setNewChar] = useState({ name: '', actor: '', team: 'Avengers', imageUrl: '', hint: '', aliases: '', inBlurPool: true });
   const [newTrv, setNewTrv] = useState({ tier: 'medium', question: '', o0: '', o1: '', o2: '', o3: '', correctIndex: 0, explanation: '', franchise: 'MCU' });
   const [newQte, setNewQte] = useState({ prefix: '', missingPhrase: '', suffix: '', d1: '', d2: '', d3: '', characterName: '', sourceTitle: '', year: 2019 });
 
@@ -88,7 +87,6 @@ export function AdminPage({ onBack }: { onBack: () => void }) {
       setDayData(data);
       setOvFrame(data.frame?.movieId || '');
       setOvBlur(data.blur?.charId || '');
-      setOvZoom(data.zoom?.charId || '');
       setOvConn(data.connections?.id || '');
       setOvTime(data.timeline?.id || '');
     } catch (e: any) {
@@ -233,8 +231,8 @@ export function AdminPage({ onBack }: { onBack: () => void }) {
           {dayData && (
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12 }}>
               <div className="field"><label>Frame Guess Movie/Show</label><select value={ovFrame} onChange={(e) => setOvFrame(e.target.value)}>{movies.map((m) => <option key={m.id} value={m.id}>{m.title} ({m.year})</option>)}</select></div>
-              <div className="field"><label>Blurry Hero Character</label><select value={ovBlur} onChange={(e) => setOvBlur(e.target.value)}>{chars.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></div>
-              <div className="field"><label>Zoomed Hero Character</label><select value={ovZoom} onChange={(e) => setOvZoom(e.target.value)}>{chars.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></div>
+              <div className="field"><label>Blurry Hero Character</label><select value={ovBlur} onChange={(e) => setOvBlur(e.target.value)}>{chars.filter((c) => c.in_blur_pool !== 0 && c.image_url).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></div>
+              <div className="field"><label>Box Office Duel</label><div style={{ fontSize: 12, color: 'var(--text-muted)', paddingTop: 8 }}>Seeded by date from the curated gross table — no override needed.</div></div>
               <div className="field"><label>Assemble 4×4 Puzzle</label><select value={ovConn} onChange={(e) => setOvConn(e.target.value)}>{conns.map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}</select></div>
               <div className="field"><label>Sacred Timeline Puzzle</label><select value={ovTime} onChange={(e) => setOvTime(e.target.value)}>{timelines.map((t) => <option key={t.id} value={t.id}>{t.title}</option>)}</select></div>
             </div>
@@ -242,7 +240,7 @@ export function AdminPage({ onBack }: { onBack: () => void }) {
           <button className="btn btn-primary" style={{ marginTop: 8 }} onClick={async () => {
             await api(`/api/admin/daily/${editDate}`, {
               method: 'PUT',
-              body: JSON.stringify({ frameMovieId: ovFrame, blurCharId: ovBlur, zoomCharId: ovZoom, connectionId: ovConn, timelineId: ovTime }),
+              body: JSON.stringify({ frameMovieId: ovFrame, blurCharId: ovBlur, connectionId: ovConn, timelineId: ovTime }),
             });
             flash('Saved override for ' + editDate);
             loadDaily(editDate);
@@ -261,10 +259,16 @@ export function AdminPage({ onBack }: { onBack: () => void }) {
             <div className="field"><label>Frame 1 URL</label><input value={newMov.frame1Url} onChange={(e) => setNewMov({ ...newMov, frame1Url: e.target.value })} placeholder="https://..." /></div>
             <div className="field"><label>Frame 2 URL (5-wrong bonus)</label><input value={newMov.frame2Url} onChange={(e) => setNewMov({ ...newMov, frame2Url: e.target.value })} placeholder="https://..." /></div>
             <div className="field"><label>Frame 1 Hint</label><input value={newMov.frame1Hint} onChange={(e) => setNewMov({ ...newMov, frame1Hint: e.target.value })} /></div>
+            <div className="field"><label>Frame 2 Hint</label><input value={newMov.frame2Hint} onChange={(e) => setNewMov({ ...newMov, frame2Hint: e.target.value })} /></div>
+            <div className="field"><label>Frame 1 brightness (0–255)</label><input type="number" value={newMov.frame1Brightness} onChange={(e) => setNewMov({ ...newMov, frame1Brightness: e.target.value })} placeholder="&lt;38 gets lifted" /></div>
+            <div className="field"><label>Frame 2 brightness (0–255)</label><input type="number" value={newMov.frame2Brightness} onChange={(e) => setNewMov({ ...newMov, frame2Brightness: e.target.value })} /></div>
+            <label style={{ fontSize: 12, display: 'flex', gap: 6, alignItems: 'center' }}><input type="checkbox" checked={newMov.frame1ContainsTitleCharacter} onChange={(e) => setNewMov({ ...newMov, frame1ContainsTitleCharacter: e.target.checked })} /> Frame 1 shows title character ⚠️</label>
+            <label style={{ fontSize: 12, display: 'flex', gap: 6, alignItems: 'center' }}><input type="checkbox" checked={newMov.frame2ContainsTitleCharacter} onChange={(e) => setNewMov({ ...newMov, frame2ContainsTitleCharacter: e.target.checked })} /> Frame 2 shows title character (side-cropped in play)</label>
           </div>
+          <p style={{ fontSize: 12, color: 'var(--text-muted)' }}>Curation rule: Frame 1 should be a location/prop/scene without the title hero front-and-center. Frame 2 is served side-cropped/softened until the round ends.</p>
           <button className="btn btn-primary btn-sm" onClick={async () => {
             await api('/api/admin/movies', { method: 'POST', body: JSON.stringify(newMov) });
-            setNewMov({ title: '', year: 2025, mediaType: 'movie', phase: 'Phase 5', frame1Url: '', frame1Hint: '', frame2Url: '', frame2Hint: '' });
+            setNewMov({ title: '', year: 2025, mediaType: 'movie', phase: 'Phase 5', frame1Url: '', frame1Hint: '', frame2Url: '', frame2Hint: '', frame1ContainsTitleCharacter: false, frame2ContainsTitleCharacter: false, frame1Brightness: '', frame2Brightness: '', curationNote: '' });
             flash('Added movie!'); loadAll();
           }}><Plus size={14} /> Add Movie</button>
           <div style={{ overflowX: 'auto', marginTop: 14 }}>
@@ -273,7 +277,11 @@ export function AdminPage({ onBack }: { onBack: () => void }) {
               <tbody>
                 {movies.map((m) => (
                   <tr key={m.id}>
-                    <td><strong>{m.title}</strong><div style={{ color: 'var(--text-dim)' }}>{m.phase} • {m.media_type}</div></td>
+                    <td><strong>{m.title}</strong><div style={{ color: 'var(--text-dim)' }}>{m.phase} • {m.media_type}</div>
+                      <div style={{ fontSize: 11, color: 'var(--gold)' }}>
+                        {m.frame1_contains_title_character ? '⚠️ F1 hero ' : ''}{m.frame2_contains_title_character ? 'F2 hero (cropped) ' : ''}
+                        {typeof m.frame1_brightness === 'number' && m.frame1_brightness < 38 ? `F1 dark (${Math.round(m.frame1_brightness)})` : ''}
+                      </div></td>
                     <td>{m.year}</td>
                     <td>
                       <div style={{ display: 'flex', gap: 6 }}>
@@ -299,10 +307,12 @@ export function AdminPage({ onBack }: { onBack: () => void }) {
             <div className="field"><label>Team</label><input value={newChar.team} onChange={(e) => setNewChar({ ...newChar, team: e.target.value })} /></div>
             <div className="field"><label>Image URL</label><input value={newChar.imageUrl} onChange={(e) => setNewChar({ ...newChar, imageUrl: e.target.value })} placeholder="https://..." /></div>
             <div className="field"><label>Hint</label><input value={newChar.hint} onChange={(e) => setNewChar({ ...newChar, hint: e.target.value })} /></div>
+            <div className="field"><label>Aliases (comma-separated)</label><input value={newChar.aliases} onChange={(e) => setNewChar({ ...newChar, aliases: e.target.value })} placeholder="Wanda, Wanda Maximoff" /></div>
+            <label style={{ fontSize: 12, display: 'flex', gap: 6, alignItems: 'center' }}><input type="checkbox" checked={newChar.inBlurPool} onChange={(e) => setNewChar({ ...newChar, inBlurPool: e.target.checked })} /> In Blurry pool (needs image)</label>
           </div>
           <button className="btn btn-primary btn-sm" onClick={async () => {
             await api('/api/admin/characters', { method: 'POST', body: JSON.stringify(newChar) });
-            setNewChar({ name: '', actor: '', team: 'Avengers', imageUrl: '', hint: '' });
+            setNewChar({ name: '', actor: '', team: 'Avengers', imageUrl: '', hint: '', aliases: '', inBlurPool: true });
             flash('Added character!'); loadAll();
           }}><Plus size={14} /> Add Character</button>
           <div style={{ overflowX: 'auto', marginTop: 14 }}>
@@ -312,7 +322,7 @@ export function AdminPage({ onBack }: { onBack: () => void }) {
                 {chars.map((c) => (
                   <tr key={c.id}>
                     <td><img src={c.image_url} alt="" referrerPolicy="no-referrer" style={{ width: 44, height: 44, objectFit: 'cover', borderRadius: 6 }} /></td>
-                    <td><strong>{c.name}</strong></td><td>{c.actor}</td><td>{c.team}</td>
+                    <td><strong>{c.name}</strong>{c.in_blur_pool === 0 && <div style={{ fontSize: 11, color: 'var(--text-dim)' }}>guess-only</div>}{c.aliases && <div style={{ fontSize: 11, color: 'var(--text-dim)' }}>{c.aliases}</div>}</td><td>{c.actor}</td><td>{c.team}</td>
                     <td><button className="btn btn-danger btn-sm" onClick={() => confirmDelete(c.name, `/api/admin/characters/${c.id}`)}><Trash2 size={13} /></button></td>
                   </tr>
                 ))}

@@ -3,11 +3,11 @@ import { CheckCircle2, XCircle } from 'lucide-react';
 import { QuoteIcon, ResetIcon, CopyIcon, CheckBadgeIcon, type GameMeta } from '../components/Icons';
 import { NextGameButton } from '../components/GameFlow';
 import { api } from '../lib/api';
-import { loadDailyState, saveDailyState, buildGameShareText } from '../lib/storage';
+import { loadDailyState, saveDailyState, buildGameShareText, confirmDiscardRound, loadUnlimitedState, saveUnlimitedState } from '../lib/storage';
 
 interface QuoteItem { id: string; prefix: string; suffix: string; options: string[]; }
 interface QuoteAns { picked: number; correctIndex: number; correct: boolean; missingPhrase: string; characterName: string; sourceTitle: string; year: number; }
-interface QuoteState { index: number; answers: Record<string, QuoteAns>; finished: boolean; }
+interface QuoteState { index: number; answers: Record<string, QuoteAns>; finished: boolean; stateToken?: string; }
 
 interface Props {
   mode: 'daily' | 'unlimited';
@@ -15,6 +15,8 @@ interface Props {
   dayNumber?: number;
   quotes: QuoteItem[];
   restoredState?: QuoteState | null;
+  stateToken?: string;
+  puzzleId?: string;
   onComplete?: (res: { status: 'won' | 'lost'; score: number; max: number }, state: QuoteState) => void;
   onNewRound?: () => void;
   onNextGame?: () => void;
@@ -23,12 +25,17 @@ interface Props {
   onBragFull?: () => void;
 }
 
-export function QuoteGame({ mode, dateStr, dayNumber = 1, quotes, restoredState, onComplete, onNewRound, onNextGame, nextGame, allDone, onBragFull }: Props) {
+export function QuoteGame({ mode, dateStr, dayNumber = 1, quotes, restoredState, stateToken, puzzleId, onComplete, onNewRound, onNextGame, nextGame, allDone, onBragFull }: Props) {
+  const roundKey = stateToken || puzzleId || '';
   const getInitial = (): QuoteState => {
     if (mode === 'daily') {
-      return loadDailyState<QuoteState>(dateStr, 'quote') || (restoredState && restoredState.answers ? restoredState : { index: 0, answers: {}, finished: false });
+      const saved = loadDailyState<QuoteState>(dateStr, 'quote') || (restoredState && restoredState.answers ? restoredState : null);
+      if (saved && (saved.stateToken || saved.finished || Object.keys(saved.answers).length === 0)) {
+        return { ...saved, stateToken: saved.stateToken || stateToken };
+      }
+      return { index: 0, answers: {}, finished: false, stateToken };
     }
-    return { index: 0, answers: {}, finished: false };
+    return loadUnlimitedState<QuoteState>('quote', roundKey) || { index: 0, answers: {}, finished: false, stateToken: roundKey };
   };
 
   const [state, setState] = useState<QuoteState>(getInitial);
@@ -42,6 +49,8 @@ export function QuoteGame({ mode, dateStr, dayNumber = 1, quotes, restoredState,
     setCopied(false);
   }, [mode, dateStr, quotes[0]?.id, restoredState?.finished]);
 
+  useEffect(() => { if (mode === 'unlimited') saveUnlimitedState('quote', roundKey, state); }, [mode, roundKey, state]);
+
   const current = quotes[state.index];
   const curAns = current ? state.answers[current.id] : undefined;
   const totalCorrect = Object.values(state.answers).filter((a) => a.correct).length;
@@ -53,11 +62,12 @@ export function QuoteGame({ mode, dateStr, dayNumber = 1, quotes, restoredState,
     try {
       const endpoint = mode === 'daily' ? '/api/daily/guess' : '/api/unlimited/guess';
       const payload = mode === 'daily'
-        ? { game: 'quote', date: dateStr, quoteId: current.id, optionIndex }
-        : { game: 'quote', quoteId: current.id, optionIndex };
+        ? { game: 'quote', date: dateStr, quoteId: current.id, optionIndex, stateToken: state.stateToken }
+        : { game: 'quote', quoteId: current.id, optionIndex, puzzleId: state.stateToken, stateToken: state.stateToken };
       const res = await api<any>(endpoint, { method: 'POST', body: JSON.stringify(payload) });
       const next: QuoteState = {
         ...state,
+        stateToken: res.stateToken || state.stateToken,
         answers: {
           ...state.answers,
           [current.id]: { picked: optionIndex, correctIndex: res.correctIndex, correct: res.correct, missingPhrase: res.missingPhrase, characterName: res.characterName, sourceTitle: res.sourceTitle, year: res.year },
@@ -103,12 +113,12 @@ export function QuoteGame({ mode, dateStr, dayNumber = 1, quotes, restoredState,
           <h2 className="game-title game-title-row">
             <span className="game-title-icon"><QuoteIcon size={22} accent="#22c55e" /></span> Finish the Quote
           </h2>
-          <p className="game-desc">Complete 5 iconic Marvel movie &amp; show quotes to keep your streak alive.</p>
+          <p className="game-desc">Complete 5 iconic Marvel movie &amp; show quotes. Score <strong>3+</strong> to win the game.</p>
         </div>
         <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-          <span className="streak-pill" style={{ cursor: 'default' }}>Score: {totalCorrect}/{quotes.length}</span>
+          <span className="streak-pill" style={{ cursor: 'default' }}>Score: {totalCorrect}/{Object.keys(state.answers).length} so far</span>
           {mode === 'unlimited' && (
-            <button className="btn btn-ghost btn-sm" type="button" onClick={onNewRound}><ResetIcon size={14} /> New Quotes</button>
+            <button className="btn btn-ghost btn-sm" type="button" onClick={() => { if (confirmDiscardRound(!state.finished && Object.keys(state.answers).length > 0, 'Quotes set')) onNewRound?.(); }}><ResetIcon size={14} /> New Quotes</button>
           )}
         </div>
       </div>
@@ -191,6 +201,8 @@ export function QuoteGame({ mode, dateStr, dayNumber = 1, quotes, restoredState,
                 >
                   <strong style={{ color: 'var(--gold)', marginRight: 8 }} aria-hidden="true">{letter}.</strong>
                   <span>{opt}</span>
+                  {curAns && idx === curAns.correctIndex && <span aria-hidden="true"> ✓</span>}
+                  {curAns && idx === curAns.picked && idx !== curAns.correctIndex && <span aria-hidden="true"> ✕</span>}
                 </button>
               );
             })}
@@ -199,7 +211,7 @@ export function QuoteGame({ mode, dateStr, dayNumber = 1, quotes, restoredState,
           {curAns && (
             <div style={{ marginTop: 14, padding: 13, borderRadius: 12, background: curAns.correct ? 'var(--green-soft)' : 'var(--red-soft)', border: `1px solid ${curAns.correct ? 'rgba(34,197,94,0.4)' : 'rgba(230,36,41,0.4)'}` }}>
               <div style={{ fontWeight: 800, fontSize: 13 }}>
-                {curAns.correct ? '✓ Spot on!' : '✕ Wrong line!'} — {curAns.characterName}
+                {curAns.correct ? `✓ Spot on — “${curAns.missingPhrase}”` : `✕ Wrong line — correct answer: “${curAns.missingPhrase}”`} — {curAns.characterName}
               </div>
               <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
                 {curAns.sourceTitle} ({curAns.year})

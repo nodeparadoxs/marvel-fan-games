@@ -3,7 +3,7 @@ import { ArrowUp, ArrowDown } from 'lucide-react';
 import { TimelineIcon, LockIcon, ResetIcon, CheckBadgeIcon, CopyIcon, type GameMeta } from '../components/Icons';
 import { NextGameButton } from '../components/GameFlow';
 import { api } from '../lib/api';
-import { loadDailyState, saveDailyState, buildGameShareText } from '../lib/storage';
+import { loadDailyState, saveDailyState, buildGameShareText, confirmDiscardRound, loadUnlimitedState, saveUnlimitedState } from '../lib/storage';
 
 interface EventItem { id: string; label: string; }
 interface OrderedReveal { label: string; year: string; note: string; }
@@ -14,13 +14,14 @@ interface TimelineState {
   attempts: number;
   status: 'playing' | 'won' | 'lost';
   reveal?: OrderedReveal[];
+  stateToken?: string;
 }
 
 interface Props {
   mode: 'daily' | 'unlimited';
   dateStr: string;
   dayNumber?: number;
-  initialData: { id?: string; puzzleId?: string; title: string; orderMode?: 'chronological' | 'release'; events: EventItem[]; maxAttempts: number };
+  initialData: { id?: string; puzzleId?: string; stateToken?: string; title: string; orderMode?: 'chronological' | 'release'; events: EventItem[]; maxAttempts: number };
   restoredState?: TimelineState | null;
   onComplete?: (res: { status: 'won' | 'lost'; attempts: number; locked: number }, state: TimelineState) => void;
   onNewRound?: () => void;
@@ -33,22 +34,29 @@ interface Props {
 export function TimelineGame({ mode, dateStr, dayNumber = 1, initialData, restoredState, onComplete, onNewRound, onNextGame, nextGame, allDone, onBragFull }: Props) {
   const maxAttempts = initialData.maxAttempts || 4;
   const orderMode = initialData.orderMode === 'release' ? 'release' : 'chronological';
+  const roundKey = initialData.stateToken || initialData.puzzleId || '';
 
   const freshState = (): TimelineState => ({
     order: initialData.events,
     lockedPos: initialData.events.map(() => false),
     attempts: 0,
     status: 'playing',
+    stateToken: initialData.stateToken || initialData.puzzleId,
   });
 
   const getInitial = (): TimelineState => {
     if (mode === 'daily') {
       const local = loadDailyState<TimelineState>(dateStr, 'timeline');
-      if (local && Array.isArray(local.order) && local.order.every((e) => typeof e?.id === 'string')) return local;
-      if (restoredState && Array.isArray(restoredState.order) && restoredState.order.every((e) => typeof e?.id === 'string')) return restoredState;
+      if (local && Array.isArray(local.order) && local.order.every((e) => typeof e?.id === 'string') && (local.stateToken || local.status !== 'playing' || local.attempts === 0)) {
+        return { ...local, stateToken: local.stateToken || initialData.stateToken };
+      }
+      if (restoredState && Array.isArray(restoredState.order) && restoredState.order.every((e) => typeof e?.id === 'string') && (restoredState.stateToken || restoredState.status !== 'playing')) {
+        return { ...restoredState, stateToken: restoredState.stateToken || initialData.stateToken };
+      }
       return freshState();
     }
-    return freshState();
+    const saved = loadUnlimitedState<TimelineState>('timeline', roundKey);
+    return saved && Array.isArray(saved.order) && saved.order.length === initialData.events.length ? saved : freshState();
   };
 
   const [state, setState] = useState<TimelineState>(getInitial);
@@ -63,6 +71,8 @@ export function TimelineGame({ mode, dateStr, dayNumber = 1, initialData, restor
     setErrMsg('');
     setCopied(false);
   }, [mode, dateStr, initialData.id, initialData.puzzleId, restoredState?.status]);
+
+  useEffect(() => { if (mode === 'unlimited') saveUnlimitedState('timeline', roundKey, state); }, [mode, roundKey, state]);
 
   const swap = (a: number, b: number) => {
     if (state.status !== 'playing' || state.lockedPos[a] || state.lockedPos[b]) return;
@@ -98,8 +108,8 @@ export function TimelineGame({ mode, dateStr, dayNumber = 1, initialData, restor
       const attempt = state.attempts + 1;
       const endpoint = mode === 'daily' ? '/api/daily/guess' : '/api/unlimited/guess';
       const payload = mode === 'daily'
-        ? { game: 'timeline', date: dateStr, order: state.order.map((e) => e.id), attempt }
-        : { game: 'timeline', puzzleId: initialData.puzzleId, order: state.order.map((e) => e.id), attempt };
+        ? { game: 'timeline', date: dateStr, order: state.order.map((e) => e.id), stateToken: state.stateToken }
+        : { game: 'timeline', puzzleId: state.stateToken, stateToken: state.stateToken, order: state.order.map((e) => e.id) };
       const res = await api<any>(endpoint, { method: 'POST', body: JSON.stringify(payload) });
 
       const nextStatus: TimelineState['status'] = res.won ? 'won' : res.finished ? 'lost' : 'playing';
@@ -109,6 +119,7 @@ export function TimelineGame({ mode, dateStr, dayNumber = 1, initialData, restor
         attempts: attempt,
         status: nextStatus,
         reveal: res.orderedEvents || state.reveal,
+        stateToken: res.stateToken || state.stateToken,
       };
       setState(next);
       if (mode === 'daily') saveDailyState(dateStr, 'timeline', next);
@@ -150,7 +161,7 @@ export function TimelineGame({ mode, dateStr, dayNumber = 1, initialData, restor
           </p>
         </div>
         {mode === 'unlimited' && (
-          <button className="btn btn-ghost btn-sm" type="button" onClick={onNewRound}><ResetIcon size={14} /> New Timeline</button>
+          <button className="btn btn-ghost btn-sm" type="button" onClick={() => { if (confirmDiscardRound(state.status === 'playing' && state.attempts > 0, 'Timeline')) onNewRound?.(); }}><ResetIcon size={14} /> New Timeline</button>
         )}
       </div>
 
@@ -206,7 +217,7 @@ export function TimelineGame({ mode, dateStr, dayNumber = 1, initialData, restor
 
           <div style={{ textAlign: 'center' }}>
             <button className="btn btn-primary" type="button" disabled={busy} onClick={checkOrder}>
-              <CheckBadgeIcon size={15} /> {busy ? 'Checking...' : `Lock & Check Timeline (${state.attempts + 1}/${maxAttempts})`}
+              <CheckBadgeIcon size={15} /> {busy ? 'Checking…' : `Lock & Check — attempt ${state.attempts + 1} of ${maxAttempts}`}
             </button>
             {state.attempts > 0 && (
               <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 8 }}>
