@@ -851,7 +851,7 @@ const RELEASE_FRONTEND_BASE = 'https://raw.githubusercontent.com/nodeparadoxs/ma
 // Must match <meta name="arcade-build"> in index.html. If the deployed
 // ASSETS bundle is from an older build (worker-only deploy), the SPA shell
 // is served from the committed release/ copy on GitHub instead.
-const FRONTEND_BUILD = '2026-12-27-arcade616-1';
+const FRONTEND_BUILD = '2026-12-27-arcade616-2';
 
 async function serveReleasedFrontend(request: Request, path: string): Promise<Response | null> {
   // Fallback only: the caller tries the deployed ASSETS bundle first. This

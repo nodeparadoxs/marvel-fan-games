@@ -1702,7 +1702,10 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 /* Screenshot-polish fixes */
 .boxoffice-film { overflow-wrap: anywhere; hyphens: auto; }
 .boxoffice-card { padding: 18px 8px; }
-.chatbox-title { white-space: nowrap; font-size: clamp(17px, 5vw, 22px); }
+.chatbox-title { white-space: normal; flex-wrap: wrap; min-width: 0; text-align: left; font-size: clamp(17px, 5vw, 22px); }
+.chatbox-title > span:last-child { flex-basis: 100%; text-transform: none; letter-spacing: 0; }
+.ac-item > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+.ac-item-meta { flex: 0 0 auto; }
 @media (max-width: 430px) {
   .brand-mark { width: 28px; height: 28px; border-radius: 8px; flex: 0 0 auto; }
   .brand { flex: 0 0 auto; }
