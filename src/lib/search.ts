@@ -45,6 +45,52 @@ export function filterAcOptions(options: AcOption[], query: string): AcOption[] 
   return tiers.flat().slice(0, 16);
 }
 
+export interface DropdownPlacement {
+  openUp: boolean;
+  /** Fixed-position top in LAYOUT-viewport coordinates (same space as getBoundingClientRect). */
+  top: number;
+  maxHeight: number;
+}
+
+/**
+ * Place the autocomplete dropdown so it stays inside the *visible* region
+ * (visualViewport) even with the iOS keyboard up.
+ *
+ * The bug this replaces: `bottom` was computed from visualViewport.height
+ * but CSS `position: fixed` anchors to the layout viewport. On iPhone
+ * (layout 844 tall, keyboard leaving ~500 visible) an upward list got
+ * bottom ≈ 121px, i.e. its bottom edge sat at layout y≈723 — behind the
+ * keyboard. Typing "rag" matched Thor: Ragnarok, the hint showed, but the
+ * suggestion itself was invisible/untappable.
+ *
+ * All inputs/outputs here are layout-viewport coordinates: the visible
+ * region is [visualTop, visualTop + visualHeight] in that space, and the
+ * returned `top` is used directly as the fixed-position top.
+ */
+export function placeDropdown(args: {
+  inputTop: number;
+  inputBottom: number;
+  layoutHeight: number;
+  visualTop: number;
+  visualHeight: number;
+  itemCount: number;
+}): DropdownPlacement {
+  const gap = 6;
+  const margin = 8;
+  const desired = Math.min(300, Math.max(52, args.itemCount * 48 + 8));
+  const visibleTop = args.visualTop;
+  const visibleBottom = Math.min(args.layoutHeight, args.visualTop + args.visualHeight);
+  const spaceBelow = visibleBottom - args.inputBottom - gap - margin;
+  const spaceAbove = args.inputTop - visibleTop - gap - margin;
+  const openUp = spaceBelow < desired && spaceAbove > spaceBelow;
+  const available = openUp ? spaceAbove : spaceBelow;
+  const maxHeight = Math.max(44, Math.min(desired, available));
+  const top = openUp
+    ? Math.max(visibleTop + margin, args.inputTop - gap - maxHeight)
+    : args.inputBottom + gap;
+  return { openUp, top, maxHeight };
+}
+
 /** Exact label first, then exact alias phrase ("Wanda" -> Scarlet Witch) so Enter submits. */
 export function exactAcMatch(options: AcOption[], query: string): AcOption | null {
   const q = normalizeSearch(query);

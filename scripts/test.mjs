@@ -59,6 +59,37 @@ test('"spider" offers variants; "ant" does not offer Black Panther', () => {
   const ant = search.filterAcOptions(heroOptions, 'ant').map((o) => o.id);
   assert.ok(ant.includes('ant-man') && !ant.includes('black-panther'), ant.join(','));
 });
+test('"rag" suggests Thor: Ragnarok; "spider" offers all 7 movie variants', () => {
+  const movieOptions = [
+    'Thor', 'Thor: The Dark World', 'Thor: Ragnarok', 'Thor: Love and Thunder',
+    'Spider-Man (2002)', 'Spider-Man 2 (2004)', 'Spider-Man: Across the Spider-Verse',
+    'Spider-Man: Far From Home', 'Spider-Man: Homecoming', 'Spider-Man: Into the Spider-Verse',
+    'Spider-Man: No Way Home', 'Black Panther', 'Ant-Man',
+  ].map((title) => ({ id: title, label: title, search: title }));
+  assert.deepEqual(search.filterAcOptions(movieOptions, 'rag').map((o) => o.id), ['Thor: Ragnarok']);
+  assert.equal(search.filterAcOptions(movieOptions, 'spider').length, 7);
+  const ant = search.filterAcOptions(movieOptions, 'ant').map((o) => o.id);
+  assert.ok(ant.includes('Ant-Man') && !ant.includes('Black Panther'), ant.join(','));
+});
+test('dropdown placement: iPhone keyboard flips list above input, inside visible region', () => {
+  // Michael's screenshot geometry: 390x844 layout, keyboard+accessory leave
+  // ~500px visible, Frame input at y 385-435. Old code anchored with
+  // bottom=visualH-inputTop+6=121 -> bottom edge at layout y 723, behind
+  // the keyboard. New placement must end above the input.
+  const p = search.placeDropdown({ inputTop: 385, inputBottom: 435, layoutHeight: 844, visualTop: 0, visualHeight: 500, itemCount: 1 });
+  assert.equal(p.openUp, true);
+  assert.ok(p.top >= 8 && p.top + p.maxHeight <= 385, JSON.stringify(p));
+  assert.ok(p.top + p.maxHeight < 500, 'fully above keyboard top');
+  // Scrolled visual viewport (offsetTop) is respected too.
+  const q = search.placeDropdown({ inputTop: 600, inputBottom: 650, layoutHeight: 844, visualTop: 200, visualHeight: 500, itemCount: 7 });
+  assert.equal(q.openUp, true);
+  assert.ok(q.top >= 208 && q.top + q.maxHeight <= 600, JSON.stringify(q));
+  // Plenty of room below (desktop / no keyboard): opens downward, capped.
+  const d = search.placeDropdown({ inputTop: 200, inputBottom: 250, layoutHeight: 900, visualTop: 0, visualHeight: 900, itemCount: 7 });
+  assert.equal(d.openUp, false);
+  assert.equal(d.top, 256);
+  assert.ok(d.maxHeight <= 300);
+});
 test('invalid guess has no exact match (Guess stays disabled, no silent fail)', () => {
   assert.equal(search.exactAcMatch(heroOptions, 'not a hero at all'), null);
   assert.equal(search.filterAcOptions(heroOptions, 'zzzzqq').length, 0);

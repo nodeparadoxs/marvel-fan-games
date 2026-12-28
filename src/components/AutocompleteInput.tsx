@@ -2,7 +2,7 @@ import React, { useMemo, useState, useRef, useEffect, useCallback, useId } from 
 import { createPortal } from 'react-dom';
 
 export type { AcOption } from '../lib/search';
-import { filterAcOptions, exactAcMatch, type AcOption } from '../lib/search';
+import { filterAcOptions, exactAcMatch, placeDropdown, type AcOption } from '../lib/search';
 export { filterAcOptions, exactAcMatch };
 
 interface Props {
@@ -28,6 +28,7 @@ export function AutocompleteInput({ options, placeholder, disabled, onSelect, bu
   const [open, setOpen] = useState(false);
   const [highlight, setHighlight] = useState(0);
   const [rect, setRect] = useState<{ left: number; width: number; top: number; bottom: number } | null>(null);
+  const [view, setView] = useState<{ layoutH: number; layoutW: number; visualTop: number; visualH: number } | null>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const listId = useId().replace(/[:]/g, '');
@@ -43,17 +44,26 @@ export function AutocompleteInput({ options, placeholder, disabled, onSelect, bu
     if (!el) return;
     const r = el.getBoundingClientRect();
     setRect({ left: r.left, width: r.width, top: r.top, bottom: r.bottom });
+    const vv = window.visualViewport;
+    setView({
+      layoutH: window.innerHeight,
+      layoutW: window.innerWidth,
+      visualTop: vv?.offsetTop ?? 0,
+      visualH: vv?.height ?? window.innerHeight,
+    });
   }, []);
 
   useEffect(() => {
     if (!open) return;
     updateRect();
+    const timers = [setTimeout(updateRect, 250), setTimeout(updateRect, 600)];
     const onScroll = () => updateRect();
     window.addEventListener('resize', updateRect);
     window.addEventListener('scroll', onScroll, true);
     window.visualViewport?.addEventListener('resize', updateRect);
     window.visualViewport?.addEventListener('scroll', updateRect);
     return () => {
+      timers.forEach(clearTimeout);
       window.removeEventListener('resize', updateRect);
       window.removeEventListener('scroll', onScroll, true);
       window.visualViewport?.removeEventListener('resize', updateRect);
@@ -90,15 +100,25 @@ export function AutocompleteInput({ options, placeholder, disabled, onSelect, bu
     setHighlight(0);
   };
 
-  // Prefer opening upward when the keyboard leaves little room below,
-  // so the list never hides behind the keyboard or the guess tracker.
-  const viewportH = typeof window !== 'undefined' ? (window.visualViewport?.height || window.innerHeight) : 800;
-  const spaceBelow = rect ? viewportH - rect.bottom - 12 : 0;
-  const spaceAbove = rect ? rect.top - 12 : 0;
-  const openUp = spaceBelow < 220 && spaceAbove > spaceBelow;
-  const maxHeight = Math.max(120, Math.min(300, openUp ? spaceAbove : spaceBelow));
+  // Placement in layout-viewport coordinates, clamped to the visible
+  // (visualViewport) region: flips above the input when the iOS keyboard
+  // leaves too little room below, so suggestions are never behind it.
+  const placement = rect && view
+    ? placeDropdown({
+        inputTop: rect.top,
+        inputBottom: rect.bottom,
+        layoutHeight: view.layoutH,
+        visualTop: view.visualTop,
+        visualHeight: view.visualH,
+        itemCount: filtered.length,
+      })
+    : null;
+  const listWidth = rect && view ? Math.min(rect.width, view.layoutW - 16) : rect?.width;
+  const listLeft = rect && view && listWidth
+    ? Math.max(8, Math.min(rect.left, view.layoutW - listWidth - 8))
+    : rect?.left;
 
-  const showList = open && !disabled && filtered.length > 0 && rect;
+  const showList = open && !disabled && filtered.length > 0 && rect && placement;
 
   return (
     <div className="ac-wrap" ref={wrapRef}>
@@ -170,12 +190,11 @@ export function AutocompleteInput({ options, placeholder, disabled, onSelect, bu
           className="ac-list ac-list-portal"
           role="listbox"
           style={{
-            left: rect.left,
-            width: rect.width,
-            maxHeight,
-            ...(openUp
-              ? { bottom: Math.max(8, viewportH - rect.top + 6) }
-              : { top: rect.bottom + 6 }),
+            left: listLeft,
+            width: listWidth,
+            top: placement.top,
+            maxHeight: placement.maxHeight,
+            ...(placement.openUp ? { height: placement.maxHeight } : {}),
           }}
         >
           {filtered.map((opt, idx) => (
