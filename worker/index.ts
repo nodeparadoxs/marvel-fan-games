@@ -1,3 +1,4 @@
+import { liveGauntlet } from './live-gauntlet';
 import type { Env, UserRow, PublicUser, StreakRow, ConnGroup, TimelineEvent } from './types';
 import { BOX_OFFICE_FILMS, boxOfficeFilm, EMOJI_PLOTS } from './content-extra';
 import {
@@ -851,7 +852,7 @@ const RELEASE_FRONTEND_BASE = 'https://raw.githubusercontent.com/nodeparadoxs/ma
 // Must match <meta name="arcade-build"> in index.html. If the deployed
 // ASSETS bundle is from an older build (worker-only deploy), the SPA shell
 // is served from the committed release/ copy on GitHub instead.
-const FRONTEND_BUILD = '2026-12-27-arcade616-3';
+const FRONTEND_BUILD = '2026-12-29-live-gauntlet-1';
 
 async function serveReleasedFrontend(request: Request, path: string): Promise<Response | null> {
   // Fallback only: the caller tries the deployed ASSETS bundle first. This
@@ -924,7 +925,7 @@ export default {
       // Unknown file-like paths and unknown top-level routes must not silently
       // serve the home page (e.g. /sitemap.xml, /past, /history).
       if (!path.startsWith('/api/') && !path.startsWith('/assets/')) {
-        const known = path === '/' || /^\/(daily|unlimited|bonus|archive|admin)(\/|$)/.test(path);
+        const known = path === '/' || /^\/(daily|unlimited|bonus|archive|admin|gauntlet)(\/|$)/.test(path);
         if (!known) {
           const isFile = /\.[a-z0-9]+$/i.test(path);
           return new Response(
@@ -954,6 +955,14 @@ export default {
         const released = await serveReleasedFrontend(request, path);
         if (released) return withSecurityHeaders(released);
         return withSecurityHeaders(assetRes);
+      }
+
+      if (path.startsWith('/api/gauntlet/')) {
+        if (method === 'POST' && path.endsWith('/join')) {
+          const rl = await checkRateLimit(env, 'live_join', ip, 20, 60);
+          if (!rl.allowed) return err('Too many joins. Try again shortly.', 429);
+        }
+        return withSecurityHeaders(await liveGauntlet(request, env, path.endsWith('/presence') ? null : await getCurrentUser(request, env)));
       }
 
       // === OPAQUE IMAGE PROXY ===
