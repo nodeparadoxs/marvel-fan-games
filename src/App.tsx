@@ -42,6 +42,7 @@ import { BonusGame, BONUS_META } from './games/BonusGames';
 import { AdminPage } from './pages/AdminPage';
 
 import { LiveGauntlet } from './live/LiveGauntlet';
+import { MultiversePlanet } from './components/MultiversePlanet';
 
 type Route = 'live' | 'daily' | 'unlimited' | 'bonus' | 'archive' | 'admin';
 
@@ -529,12 +530,12 @@ export default function App() {
       ) : (
         <main className="container">
           <button className="live-invite" type="button" onClick={()=>navigate('live')}><span className="live-invite-mark">⚡</span><span><strong>Gauntlet Mode</strong><small>{waiting>0?waiting+' challenger'+(waiting===1?'':'s')+' waiting for you':'Live Marvel trivia · 5 players · 10 questions'}</small></span><b>JOIN →</b></button>
-          <section className="gauntlet-banner" aria-label="The Daily Gauntlet">
-            <div className="gauntlet-banner-halftone" aria-hidden="true" />
+          <section className="gauntlet-banner multiverse-banner" aria-label="Arcade 616 — Play across the multiverse">
+            <MultiversePlanet />
             <div className="gauntlet-banner-copy">
-              <div className="gauntlet-banner-eyebrow">Arcade 616 presents</div>
-              <h1 className="gauntlet-banner-title">The Daily <span>Gauntlet</span></h1>
-              <p className="gauntlet-banner-tag">7 Marvel fan games · 10 minutes · New every day</p>
+              <div className="gauntlet-banner-eyebrow">ARCADE 616 / EARTH-616</div>
+              <h1 className="gauntlet-banner-title">Play Across the <span>Multiverse</span></h1>
+              <p className="gauntlet-banner-tag">The Daily Gauntlet · 7 Marvel fan games · New every day</p>
               <div className="gauntlet-banner-meta">
                 {route === 'daily' ? (
                   <>
@@ -566,11 +567,6 @@ export default function App() {
               </p>
             </div>
             <div className="gauntlet-banner-side">
-              <div className="infinity-dots" aria-hidden="true">
-                {['#f5b731', '#3b82f6', '#e62429', '#a855f7', '#22c55e', '#fb923c', '#22d3ee'].map((c, i) => (
-                  <span key={i} className="infinity-dot" style={{ background: c, boxShadow: `0 0 12px ${c}` }} />
-                ))}
-              </div>
               {route === 'daily' && !allDone && (
                 <button type="button" className="btn btn-gold gauntlet-play-btn" onClick={() => selectGame(GAME_META.find(g=>!summary[g.key])?.key || activeGame, true)}>
                   ▶ Play {GAME_META.find(g=>!summary[g.key])?.shortLabel || activeMeta.shortLabel}

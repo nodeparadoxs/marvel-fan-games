@@ -12,14 +12,14 @@ async function call(action,i=0,data={}){
   return {status:res.status,...await res.json()};
 }
 function stored(){return JSON.parse(db.prepare('SELECT rooms_json FROM live_gauntlet_state').get().rooms_json)}
-test('five simultaneous real players, same question, no spoilers, shared 3s reveal and ten-round leaderboard',async()=>{
+test('five simultaneous real players, same question, no spoilers, shared 2s reveal and ten-round leaderboard',async()=>{
   const result=await Promise.all(tokens.slice(0,5).map((_,i)=>call('join',i)));
   assert.ok(result.every(x=>x.status===200),JSON.stringify(result));
   const all=await Promise.all(tokens.slice(0,5).map((_,i)=>call('sync',i)));
   assert.ok(all.every(r=>r.room.id===all[0].room.id&&r.room.phase==='question'&&r.room.players.length===5));
   assert.equal(stored()[0].players.filter(p=>p.bot).length,0);
   assert.equal(all[0].room.question.correctIndex,undefined);
-  assert.equal(all[0].room.question.explanation,undefined);
+  assert.equal(all[0].room.question.explanation,undefined);assert.equal(all[0].room.review,null);
   assert.equal((await call('sync',5)).room,null);
   const tiers=stored()[0].questions.map(q=>q.tier);
   assert.deepEqual(tiers,['easy','easy','easy','medium','medium','medium','hard','hard','hard','deep']);
@@ -33,7 +33,7 @@ test('five simultaneous real players, same question, no spoilers, shared 3s reve
     assert.equal(lock.room.phase,'lock');
     assert.equal(lock.room.question.correctIndex,undefined);
     assert.equal((await call('answer',0,{room:room.id,index:q,option:wrong})).status,409);
-    now+=2999; assert.equal((await call('sync',0)).room.phase,'lock');
+    now+=1999; assert.equal((await call('sync',0)).room.phase,'lock');
     now++;const revealed=await call('sync',0);
     assert.equal(revealed.room.phase,'reveal');assert.equal(revealed.room.question.correctIndex,question.correctIndex);
     assert.equal(revealed.room.leaderboard[0].score,q+1);
@@ -42,7 +42,7 @@ test('five simultaneous real players, same question, no spoilers, shared 3s reve
     now+=5000;room=(await call('sync',0)).room;
     assert.equal(room.phase,q===9?'finished':'question');
   }
-  assert.equal(room.players.find(p=>p.you).score,10);
+  assert.equal(room.players.find(p=>p.you).score,10);assert.equal(room.review.length,10);assert.ok(room.review.every(a=>a.won&&a.picked===a.correct));
 });
 test('20s fallback uses AI seats, valid delays and errors; missed answer receives zero',async()=>{
   const j=await call('join',5); assert.equal(j.room.phase,'lobby');assert.equal(j.room.players.length,1);
@@ -53,9 +53,9 @@ test('20s fallback uses AI seats, valid delays and errors; missed answer receive
   const r=stored().find(r=>r.id===room.id);
   assert.equal(r.players.filter(p=>p.bot).length,4);
   assert.ok(r.players.filter(p=>p.bot).every(p=>p.skill>=.49&&p.skill<=.81));
-  assert.ok(Object.values(r.botPlans).every(p=>p.at>=r.started+2300&&p.at<r.deadline));
-  now+=15000;room=(await call('sync',5)).room;assert.equal(room.phase,'lock');
-  now+=3000;room=(await call('sync',5)).room;assert.equal(room.phase,'reveal');assert.equal(room.players.find(p=>p.you).score,0);
+  assert.ok(Object.values(r.botPlans).every(p=>p.at>=r.started+1800&&p.at<r.deadline));
+  now+=14000;room=(await call('sync',5)).room;assert.equal(room.phase,'lock');
+  now+=2000;room=(await call('sync',5)).room;assert.equal(room.phase,'reveal');assert.equal(room.players.find(p=>p.you).score,0);
   now+=5000;room=(await call('sync',5)).room;
   assert.equal(room.index,1);
   assert.equal((await call('answer',5,{room:room.id,index:0,option:0})).status,409);
