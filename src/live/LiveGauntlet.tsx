@@ -12,10 +12,19 @@ const guestToken=()=>{
 export function LiveGauntlet({transport,onBack,preview=false}:{transport?:Transport;onBack?:()=>void;preview?:boolean}) {
   const [token]=useState(guestToken);
   const [room,setRoom]=useState<RoomView|null>(null),[waiting,setWaiting]=useState(0),[err,setErr]=useState(''),[busy,setBusy]=useState(false),[clock,setClock]=useState(Date.now()),[offset,setOffset]=useState(0);
-  const pending=useRef(false), mounted=useRef(true), roomRef=useRef<RoomView|null>(null), lastPoll=useRef(0);
+  const pending=useRef(false), mounted=useRef(true), roomRef=useRef<RoomView|null>(null), lastPoll=useRef(0), queued=useRef(false);
   const send=useCallback<Transport>((action,data={})=>transport?transport(action,data):api('/api/gauntlet/'+action,{method:'POST',body:JSON.stringify({token,...data})}),[token,transport]);
   const act=useCallback(async(action:Action,data?:Record<string,unknown>)=>{
-    if(pending.current)return;pending.current=true;if(action!=='sync')setBusy(true);
+    if(action==='sync'){if(pending.current||queued.current)return;}
+    else {
+      if(queued.current)return;
+      queued.current=true;
+      if(mounted.current)setBusy(true);
+      // Never drop a tap just because the background state poll is in flight.
+      while(pending.current)await new Promise(resolve=>setTimeout(resolve,20));
+      if(!mounted.current){queued.current=false;return}
+    }
+    pending.current=true;
     try{
       const res=await send(action,data);
       if(!mounted.current)return;
@@ -23,7 +32,7 @@ export function LiveGauntlet({transport,onBack,preview=false}:{transport?:Transp
       if(res.room)setOffset(res.room.now-Date.now());
       setErr('');
     }catch(e:any){if(mounted.current)setErr(e.message||'Connection interrupted. Reconnecting…')}
-    finally{pending.current=false;if(mounted.current)setBusy(false)}
+    finally{pending.current=false;if(action!=='sync')queued.current=false;if(mounted.current&&!queued.current)setBusy(false)}
   },[send]);
   useEffect(()=>{mounted.current=true;void act('sync');const timer=setInterval(()=>{if(!document.hidden&&(roomRef.current&&roomRef.current.phase!=='finished'||Date.now()-lastPoll.current>4000)){lastPoll.current=Date.now();void act('sync')}},850);const visibility=()=>{if(!document.hidden)void act('sync')};document.addEventListener('visibilitychange',visibility);return()=>{mounted.current=false;clearInterval(timer);document.removeEventListener('visibilitychange',visibility)}},[act]);
   useEffect(()=>{const timer=setInterval(()=>setClock(Date.now()),100);return()=>clearInterval(timer)},[]);
@@ -33,7 +42,7 @@ export function LiveGauntlet({transport,onBack,preview=false}:{transport?:Transp
   const me=room?.players.find(p=>p.you);
   const canPick=question&&room?.picked===null&&seconds>0&&!busy;
   const title=finished?'The final standings':lobby?'Assemble your squad':locked?'Answers locked':reveal?'The verdict':question?'Choose your answer':'One arena. Five challengers.';
-  function back(){if(room&&phase!=='finished'&&!confirm('Leave the arena? Your active match will continue without you.'))return;void act('leave');onBack?.()}
+  async function back(){if(room&&phase!=='finished'&&!confirm('Leave the arena? Your active match will continue without you.'))return;await act('leave');onBack?.()}
   return <section className="live-arena">
     <header className="live-title"><div><span className="live-kicker"><i/> ARCADE 616 / LIVE {preview?'DEMO':'ARENA'}</span><h1>GAUNTLET<span> MODE</span></h1><p>Five challengers. Ten questions. One leaderboard.</p></div>{onBack&&<button className="live-quiet" onClick={back}>← Daily games</button>}</header>
     {preview&&<div className="live-demo-note">Playable demonstration · AI opponents · No live account or streak changes</div>}
