@@ -41,7 +41,10 @@ import { BoxOfficeGame } from './games/BoxOfficeGame';
 import { BonusGame, BONUS_META } from './games/BonusGames';
 import { AdminPage } from './pages/AdminPage';
 
-type Route = 'daily' | 'unlimited' | 'bonus' | 'archive' | 'admin';
+import { LiveGauntlet } from './live/LiveGauntlet';
+import { MultiversePlanet } from './components/MultiversePlanet';
+
+type Route = 'live' | 'daily' | 'unlimited' | 'bonus' | 'archive' | 'admin';
 
 interface LocationState { route: Route; game: GameKey; bonus: BonusKey; date: string }
 
@@ -51,6 +54,7 @@ function parseLocation(): LocationState {
   const today = getLocalToday();
   const asGame = (v?: string): GameKey => (GAME_KEYS as string[]).includes(v || '') ? (v as GameKey) : 'frame';
   const asBonus = (v?: string): BonusKey => (['whosaid', 'emoji', 'casting'].includes(v || '') ? (v as BonusKey) : 'whosaid');
+  if (parts[0] === 'gauntlet') return { route: 'live', game: 'frame', bonus: 'whosaid', date: today };
   if (parts[0] === 'admin') return { route: 'admin', game: 'frame', bonus: 'whosaid', date: today };
   if (parts[0] === 'unlimited') return { route: 'unlimited', game: asGame(parts[1]), bonus: 'whosaid', date: today };
   if (parts[0] === 'bonus') return { route: 'bonus', game: 'frame', bonus: asBonus(parts[1]), date: today };
@@ -62,6 +66,7 @@ function parseLocation(): LocationState {
 }
 
 function pathFor(route: Route, game: GameKey, bonus: BonusKey, date: string): string {
+  if (route === 'live') return '/gauntlet';
   if (route === 'admin') return '/admin';
   if (route === 'unlimited') return `/unlimited/${game}`;
   if (route === 'bonus') return `/bonus/${bonus}`;
@@ -114,6 +119,15 @@ export default function App() {
   const unlimitedCounted = useRef<Set<string>>(new Set());
   const [showAuth, setShowAuth] = useState(false);
   const [showStreaks, setShowStreaks] = useState(false);
+  const [waiting, setWaiting] = useState(0);
+  const [reload, setReload] = useState(0);
+  useEffect(() => {
+    if (route === 'live' || route === 'admin') return;
+    let active = true;
+    const update = () => { if (!document.hidden) api<{waiting:number}>('/api/gauntlet/presence').then(r => { if(active) setWaiting(r.waiting); }).catch(() => {}); };
+    update(); const id=setInterval(update, 10000);
+    return () => { active=false; clearInterval(id); };
+  }, [route]);
 
   // True only while the player is viewing the day that was "today" when they
   // arrived; opening yesterday from the archive must not bounce to today.
@@ -201,6 +215,7 @@ export default function App() {
 
   useEffect(() => {
     if (route === 'admin') return;
+    if (route === 'live') { let mounted=true; api<{user:PublicUser|null}>('/api/auth/me').then(r=>{if(mounted)setUser(r.user)}).catch(()=>{}); return ()=>{mounted=false}; }
     let active = true;
     (async () => {
       setLoading(true);
@@ -254,7 +269,7 @@ export default function App() {
       }
     })();
     return () => { active = false; };
-  }, [dateStr, route]);
+  }, [dateStr, route, reload]);
 
   const loadUnlimited = useCallback(async (game: GameKey, exclude?: string, force = false) => {
     if (!force && unlimitedCache.current[game]) {
@@ -300,7 +315,7 @@ export default function App() {
       setTransitionDir(nextIdx > curIdx ? 'next' : 'prev');
     }
     setActiveGame(target);
-    const path = pathFor(route === 'admin' || route === 'archive' ? 'daily' : route, target, activeBonus, dateStr);
+    const path = pathFor(route === 'admin' || route === 'archive' || route === 'live' ? 'daily' : route, target, activeBonus, dateStr);
     if (window.location.pathname !== path) window.history.pushState({}, '', path);
     if (shouldScroll) {
       requestAnimationFrame(() => {
@@ -441,7 +456,7 @@ export default function App() {
           <button
             type="button"
             className="brand"
-            onClick={() => navigate('daily')}
+            onClick={() => navigate('daily', GAME_META.find(g=>!summary[g.key])?.key || activeGame, activeBonus, getLocalToday())}
             style={{ background: 'none', border: 'none', color: 'inherit', padding: 0, cursor: 'pointer', textAlign: 'left' }}
           >
             <div className="brand-mark">
@@ -460,6 +475,7 @@ export default function App() {
             <button type="button" className={`nav-tab ${route === 'unlimited' ? 'active' : ''}`} onClick={() => navigate('unlimited')}>
               <InfinityNavIcon size={15} /> Unlimited
             </button>
+            <button type="button" className={`nav-tab live-nav ${route === 'live' ? 'active' : ''}`} onClick={() => navigate('live')}>⚡ Live {waiting>0&&route!=='live'?<span className="live-nav-count">{waiting}</span>:null}</button>
             <button type="button" className={`nav-tab ${route === 'bonus' ? 'active' : ''}`} onClick={() => navigate('bonus')}>
               <SparklesIcon size={14} /> Bonus
             </button>
@@ -509,14 +525,17 @@ export default function App() {
 
       {route === 'admin' ? (
         <AdminPage onBack={() => navigate('daily')} />
+      ) : route === 'live' ? (
+        <main className="container"><LiveGauntlet key={user?.id||'guest'} onBack={()=>navigate('daily',activeGame,activeBonus,getLocalToday())}/></main>
       ) : (
         <main className="container">
-          <section className="gauntlet-banner" aria-label="The Daily Gauntlet">
-            <div className="gauntlet-banner-halftone" aria-hidden="true" />
+          <button className="live-invite" type="button" onClick={()=>navigate('live')}><span className="live-invite-mark">⚡</span><span><strong>Gauntlet Mode</strong><small>{waiting>0?waiting+' challenger'+(waiting===1?'':'s')+' waiting for you':'Live Marvel trivia · 5 players · 10 questions'}</small></span><b>JOIN →</b></button>
+          <section className="gauntlet-banner multiverse-banner" aria-label="Arcade 616 — Play across the multiverse">
+            <MultiversePlanet />
             <div className="gauntlet-banner-copy">
-              <div className="gauntlet-banner-eyebrow">Arcade 616 presents</div>
-              <h1 className="gauntlet-banner-title">The Daily <span>Gauntlet</span></h1>
-              <p className="gauntlet-banner-tag">7 Marvel fan games · 10 minutes · New every day</p>
+              <div className="gauntlet-banner-eyebrow">ARCADE 616 / EARTH-616</div>
+              <h1 className="gauntlet-banner-title">Play Across the <span>Multiverse</span></h1>
+              <p className="gauntlet-banner-tag">The Daily Gauntlet · 7 Marvel fan games · New every day</p>
               <div className="gauntlet-banner-meta">
                 {route === 'daily' ? (
                   <>
@@ -548,14 +567,9 @@ export default function App() {
               </p>
             </div>
             <div className="gauntlet-banner-side">
-              <div className="infinity-dots" aria-hidden="true">
-                {['#f5b731', '#3b82f6', '#e62429', '#a855f7', '#22c55e', '#fb923c', '#22d3ee'].map((c, i) => (
-                  <span key={i} className="infinity-dot" style={{ background: c, boxShadow: `0 0 12px ${c}` }} />
-                ))}
-              </div>
               {route === 'daily' && !allDone && (
-                <button type="button" className="btn btn-gold gauntlet-play-btn" onClick={() => selectGame(activeGame, true)}>
-                  ▶ Play {activeMeta.shortLabel}
+                <button type="button" className="btn btn-gold gauntlet-play-btn" onClick={() => selectGame(GAME_META.find(g=>!summary[g.key])?.key || activeGame, true)}>
+                  ▶ Play {GAME_META.find(g=>!summary[g.key])?.shortLabel || activeMeta.shortLabel}
                 </button>
               )}
               {route === 'daily' && (
@@ -628,7 +642,7 @@ export default function App() {
 
           {loadErr && route !== 'archive' && (
             <div role="alert" className="alert-banner">
-              {loadErr}
+              {loadErr} <button className="btn btn-ghost btn-sm" onClick={()=>route==='unlimited'?loadUnlimited(activeGame,undefined,true):setReload(r=>r+1)}>Retry</button>
             </div>
           )}
 

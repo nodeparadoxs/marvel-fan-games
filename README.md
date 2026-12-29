@@ -46,3 +46,11 @@ npm run dev:local          # serve Worker + dist/ at http://localhost:8787 (in-m
   `worker/index.ts`): after `npm run build`, copy `dist/` into `release/` and update the two
   hashed asset filenames in `worker/index.ts` before pushing/deploying.
 - Preserve existing bindings/routes exactly (`wrangler.jsonc`: `DB` D1, `ASSETS` static assets).
+
+## Live Gauntlet Mode
+
+Open `/gauntlet` from the Live navigation tab. The site-wide invite shows actual queued players. Joining is opt-in; up to five distinct signed-in accounts or browser guest sessions play. Matchmaking lasts up to 20 seconds, then fills open seats with AI challengers of differing skill. Bots lock answers at realistic varying times, and the lobby discloses AI fill.
+
+Ten questions use the same content_trivia pool and 3 easy / 3 medium / 3 hard / 1 deep mix. Adjacent UTC Daily dates are excluded. Answers are shuffled, single-choice, server-locked, and count for one point. A 14-second answer deadline or all players locking begins a synchronized two-second countdown, then a five-second reveal. After the match, players can review all ten answers and explanations. Room feed supports preset reactions without giving away answers. Standings are match-only and ties share rank. Daily progress/streaks are unaffected.
+
+Before releasing, apply `migrations/0005_live_gauntlet.sql` to the target D1 database. It adds one isolated arena-state row; compare-and-swap updates protect matchmaking and answer locking. Completed matches expire after five minutes; inactive queue seats expire and there are at most 16 rooms. The original puzzle tables and bindings are unchanged. Run `npm test` for concurrent matchmaking, scoring, deadline, fallback, request isolation and existing puzzle checks.
