@@ -6,6 +6,9 @@ A mobile-first Marvel fan games arcade: **7 games · 10 minutes · new every day
 built with **React + TypeScript + Vite** on **Cloudflare Workers + Static Assets + D1**.
 Unofficial fan project; not affiliated with Marvel Studios or Disney.
 
+## RIFT 616 — the action arcade
+The homepage opens a separate, original Marvel-inspired action game. Move through a multiversal arena, collect energy shards, seal rifts and dodge anomalies. A 75-second date-seeded Daily Rift and a randomized endless mode support drag / keyboard movement, phase dash, pause, local personal records and sharing. Action scores never affect the seven Daily Gauntlet streaks or the server leaderboard. Existing puzzle deep links remain unchanged.
+
 ## The Daily Gauntlet (plus Unlimited + Bonus)
 1. **Frame Guess** — Name the movie/show from an obscure scene frame (locations/props, not the hero front-and-center). Hint after 3 wrong guesses; Frame 2 (a server side-crop clue, full frame revealed at the end) after 5. 7 guesses.
 2. **Blurry Hero** — Name the hero through the blur. **Unlimited guesses** (par 6); team clue up front, hint after 2 misses, give-up after 6 misses. The portrait is served pre-blurred from the server — the clear image is only issued when the round ends.

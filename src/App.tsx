@@ -40,8 +40,10 @@ import { TimelineGame } from './games/TimelineGame';
 import { BoxOfficeGame } from './games/BoxOfficeGame';
 import { BonusGame, BONUS_META } from './games/BonusGames';
 import { AdminPage } from './pages/AdminPage';
+import { Gamepad2 } from 'lucide-react';
+const RiftGame = React.lazy(() => import('./games/RiftGame'));
 
-type Route = 'daily' | 'unlimited' | 'bonus' | 'archive' | 'admin';
+type Route = 'rift' | 'daily' | 'unlimited' | 'bonus' | 'archive' | 'admin';
 
 interface LocationState { route: Route; game: GameKey; bonus: BonusKey; date: string }
 
@@ -51,6 +53,7 @@ function parseLocation(): LocationState {
   const today = getLocalToday();
   const asGame = (v?: string): GameKey => (GAME_KEYS as string[]).includes(v || '') ? (v as GameKey) : 'frame';
   const asBonus = (v?: string): BonusKey => (['whosaid', 'emoji', 'casting'].includes(v || '') ? (v as BonusKey) : 'whosaid');
+  if (!parts.length || parts[0] === 'rift' || parts[0] === 'arcade') return { route: 'rift', game: 'frame', bonus: 'whosaid', date: today };
   if (parts[0] === 'admin') return { route: 'admin', game: 'frame', bonus: 'whosaid', date: today };
   if (parts[0] === 'unlimited') return { route: 'unlimited', game: asGame(parts[1]), bonus: 'whosaid', date: today };
   if (parts[0] === 'bonus') return { route: 'bonus', game: 'frame', bonus: asBonus(parts[1]), date: today };
@@ -62,6 +65,7 @@ function parseLocation(): LocationState {
 }
 
 function pathFor(route: Route, game: GameKey, bonus: BonusKey, date: string): string {
+  if (route === 'rift') return '/';
   if (route === 'admin') return '/admin';
   if (route === 'unlimited') return `/unlimited/${game}`;
   if (route === 'bonus') return `/bonus/${bonus}`;
@@ -105,6 +109,7 @@ export default function App() {
   const [unlimitedData, setUnlimitedData] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [loadErr, setLoadErr] = useState('');
+  const [retryLoad, setRetryLoad] = useState(0);
   const [user, setUser] = useState<PublicUser | null>(null);
   const [streaks, setStreaks] = useState<Record<string, StreakEntry>>(() => loadStreaks(getLocalToday()));
   const [summary, setSummary] = useState<DailyResultsSummary>(() => loadDailySummary(initialLoc.date));
@@ -130,7 +135,8 @@ export default function App() {
     setSummary(loadDailySummary(date));
     const path = pathFor(r, game, bonus, date);
     if (window.location.pathname !== path) window.history.pushState({}, '', path);
-  }, [activeGame, activeBonus, dateStr]);
+    if (r !== route) window.scrollTo({ top: 0, behavior: 'auto' });
+  }, [activeGame, activeBonus, dateStr, route]);
 
   useEffect(() => {
     if (!showAccountMenu) return;
@@ -202,6 +208,12 @@ export default function App() {
   useEffect(() => {
     if (route === 'admin') return;
     let active = true;
+    // The new action arcade must remain playable even if a puzzle API is unavailable.
+    if (route === 'rift') {
+      setLoading(false); setLoadErr('');
+      api<{ user: PublicUser | null }>('/api/auth/me').then(me => { if (active) setUser(me.user); }).catch(() => {});
+      return () => { active = false; };
+    }
     (async () => {
       setLoading(true);
       setLoadErr('');
@@ -254,7 +266,7 @@ export default function App() {
       }
     })();
     return () => { active = false; };
-  }, [dateStr, route]);
+  }, [dateStr, route, retryLoad]);
 
   const loadUnlimited = useCallback(async (game: GameKey, exclude?: string, force = false) => {
     if (!force && unlimitedCache.current[game]) {
@@ -300,7 +312,7 @@ export default function App() {
       setTransitionDir(nextIdx > curIdx ? 'next' : 'prev');
     }
     setActiveGame(target);
-    const path = pathFor(route === 'admin' || route === 'archive' ? 'daily' : route, target, activeBonus, dateStr);
+    const path = pathFor(route === 'admin' || route === 'archive' || route === 'rift' ? 'daily' : route, target, activeBonus, dateStr);
     if (window.location.pathname !== path) window.history.pushState({}, '', path);
     if (shouldScroll) {
       requestAnimationFrame(() => {
@@ -398,6 +410,7 @@ export default function App() {
   };
 
   const overallStreak = streaks.overall?.current || 0;
+  const resumeDaily = () => {const today = getLocalToday();const completed = loadDailySummary(today);const next = GAME_META.find(g => !completed[g.key])?.key || 'frame';navigate('daily', next, activeBonus, today);};
 
   const badgeForGame = (k: GameKey): GameBadgeState => {
     if (route === 'unlimited') {
@@ -441,7 +454,8 @@ export default function App() {
           <button
             type="button"
             className="brand"
-            onClick={() => navigate('daily')}
+            onClick={() => navigate('rift')}
+            aria-label="Arcade 616 home"
             style={{ background: 'none', border: 'none', color: 'inherit', padding: 0, cursor: 'pointer', textAlign: 'left' }}
           >
             <div className="brand-mark">
@@ -449,18 +463,21 @@ export default function App() {
             </div>
             <div className="brand-text">
               <div className="brand-title">Arcade <span>616</span></div>
-              <div className="brand-sub">The Daily Gauntlet · Marvel Fan Games</div>
+              <div className="brand-sub">Action Arcade · Marvel Fan Games</div>
             </div>
           </button>
 
-          <nav className="nav-tabs" aria-label="Main navigation">
-            <button type="button" className={`nav-tab ${route === 'daily' ? 'active' : ''}`} onClick={() => navigate('daily', activeGame, activeBonus, getLocalToday())}>
+          <nav className="nav-tabs arcade-nav-tabs" aria-label="Main navigation">
+            <button type="button" className={`nav-tab ${route === 'rift' ? 'active' : ''}`} aria-current={route === 'rift' ? 'page' : undefined} onClick={() => navigate('rift')}>
+              <Gamepad2 size={15} /> Arcade
+            </button>
+            <button type="button" className={`nav-tab ${route === 'daily' ? 'active' : ''}`} aria-current={route === 'daily' ? 'page' : undefined} onClick={resumeDaily}>
               <CalendarIcon size={14} /> Daily
             </button>
-            <button type="button" className={`nav-tab ${route === 'unlimited' ? 'active' : ''}`} onClick={() => navigate('unlimited')}>
+            <button type="button" className={`nav-tab ${route === 'unlimited' ? 'active' : ''}`} aria-current={route === 'unlimited' ? 'page' : undefined} onClick={() => navigate('unlimited')}>
               <InfinityNavIcon size={15} /> Unlimited
             </button>
-            <button type="button" className={`nav-tab ${route === 'bonus' ? 'active' : ''}`} onClick={() => navigate('bonus')}>
+            <button type="button" className={`nav-tab ${route === 'bonus' ? 'active' : ''}`} aria-current={route === 'bonus' ? 'page' : undefined} onClick={() => navigate('bonus')}>
               <SparklesIcon size={14} /> Bonus
             </button>
           </nav>
@@ -509,6 +526,10 @@ export default function App() {
 
       {route === 'admin' ? (
         <AdminPage onBack={() => navigate('daily')} />
+      ) : route === 'rift' ? (
+        <React.Suspense fallback={<main className="container"><div className="card game-card loading-card">Opening the Rift...</div></main>}>
+          <RiftGame onDaily={resumeDaily} onBonus={() => navigate('bonus')} onUnlimited={() => navigate('unlimited')} onArchive={() => navigate('archive')} />
+        </React.Suspense>
       ) : (
         <main className="container">
           <section className="gauntlet-banner" aria-label="The Daily Gauntlet">
@@ -628,7 +649,8 @@ export default function App() {
 
           {loadErr && route !== 'archive' && (
             <div role="alert" className="alert-banner">
-              {loadErr}
+              <span>{loadErr}</span>
+              {!loadErr.startsWith('Saved locally') && <button type="button" className="btn btn-ghost btn-sm" onClick={() => { if (route === 'unlimited') loadUnlimited(activeGame, undefined, true); setRetryLoad(v => v+1); }}>Try again</button>}
             </div>
           )}
 

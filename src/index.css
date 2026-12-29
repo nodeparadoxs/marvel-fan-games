@@ -1716,3 +1716,18 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 
 /* Arcade 616 brand accent */
 .brand-title span { color: var(--gold); text-shadow: 0 0 14px rgba(245,183,49,0.45); }
+
+/* Four-mode arcade navigation uses a second row on small screens instead of clipping controls. */
+@media(max-width:760px){
+ .header-inner{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:7px 8px;padding:8px 10px 6px}
+ .header-inner .brand{flex:auto;min-width:0;gap:6px}
+ .header-inner .brand-text{display:flex;overflow:hidden}
+ .header-inner .brand-title{font-size:17px;letter-spacing:0;white-space:nowrap}
+ .header-inner .brand-mark{width:29px;height:29px;flex:none}
+ .header-inner .header-actions{justify-self:end;gap:4px}
+ .header-inner .nav-tabs.arcade-nav-tabs{grid-column:1/-1;grid-row:2;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:3px;width:100%;padding:3px}
+ .header-inner .nav-tab{justify-content:center;min-height:37px;padding:6px 3px;font-size:12px;white-space:nowrap;gap:4px}
+ .stage-anchor,.game-card,.gauntlet-banner,.chatbox{scroll-margin-top:113px}
+}
+@media(max-width:355px){.header-inner .brand-title{font-size:15px}.header-inner .brand-mark{width:26px;height:26px}.header-inner .header-actions .btn-sm{font-size:11px;padding-inline:6px}.header-inner .streak-pill{padding-inline:6px}.header-inner .nav-tab{font-size:11.5px}}
+.alert-banner{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
