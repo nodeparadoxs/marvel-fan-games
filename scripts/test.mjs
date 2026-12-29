@@ -312,3 +312,33 @@ test('health counts include box office films', async () => {
   assert.ok(body.counts.boxOfficeFilms >= 40);
   assert.equal(body.counts.scheduleDays, 739);
 });
+
+test('mutations reject foreign and null origins; same-origin requests work', async () => {
+  for (const origin of ['https://elsewhere.invalid', 'null', 'https://localhost']) {
+    assert.equal((await post('/api/auth/logout', {}, { Origin: origin })).status, 403);
+  }
+  assert.equal((await post('/api/auth/logout', {}, { Origin: 'http://localhost' })).status, 200);
+});
+test('admin setup requires configured secret and rejects incorrect keys', async () => {
+  const body = { username: 'TestAdmin', password: 'password123' };
+  assert.equal((await post('/api/admin/setup', body)).status, 503);
+  const setupToken = 'test-only-setup-token-0123456789abcdef';
+  env.ADMIN_SETUP_TOKEN = setupToken;
+  try {
+    assert.equal((await post('/api/admin/setup', { ...body, setupToken: 'wrong' })).status, 403);
+    assert.equal((await post('/api/admin/setup', { ...body, setupToken })).status, 201);
+    assert.equal((await post('/api/admin/setup', { ...body, setupToken, username: 'OtherAdmin' })).status, 403);
+    assert.equal((await post('/api/admin/login', body)).status, 200);
+  } finally { delete env.ADMIN_SETUP_TOKEN; }
+});
+test('rate limit remains effective with parallel logins', async () => {
+  const headers = { 'CF-Connecting-IP': '192.0.2.19' };
+  const results = await Promise.all(Array.from({ length: 20 }, () => post('/api/auth/login', { username: 'nonexistent', password: 'test' }, headers)));
+  assert.equal(results.filter(r => r.status === 401).length, 15);
+  assert.equal(results.filter(r => r.status === 429).length, 5);
+});
+test('invalid credentials and malformed cookie fail without server errors', async () => {
+  assert.equal((await post('/api/auth/signup', { username: 7, password: [] })).status, 400);
+  assert.equal((await call('/api/auth/me', { headers: { Cookie: 'ad_session=%' } })).status, 200);
+  assert.equal((await post('/api/auth/signup', { username: 'longbody', password: 'x'.repeat(300000) }, { 'CF-Connecting-IP': '192.0.2.20' })).status, 400);
+});

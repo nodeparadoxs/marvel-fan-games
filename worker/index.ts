@@ -92,7 +92,6 @@ function addDays(dateStr: string, days: number): string {
 function clientIp(request: Request): string {
   return (
     request.headers.get('CF-Connecting-IP') ||
-    request.headers.get('X-Forwarded-For')?.split(',')[0]?.trim() ||
     'unknown'
   );
 }
@@ -291,23 +290,18 @@ async function checkRateLimit(
 ): Promise<{ allowed: boolean; retryAfter: number }> {
   const key = `${bucket}:${ip}`;
   const nowSec = Math.floor(Date.now() / 1000);
-  const existing = await env.DB.prepare(
-    `SELECT window_start, count FROM rate_limits WHERE key = ?`
-  ).bind(key).first<{ window_start: number; count: number }>();
-
-  if (!existing || nowSec - existing.window_start >= windowSeconds) {
-    await env.DB.prepare(
-      `INSERT OR REPLACE INTO rate_limits (key, window_start, count) VALUES (?, ?, 1)`
-    ).bind(key, nowSec).run();
-    return { allowed: true, retryAfter: 0 };
+  // One atomic write so concurrent requests cannot all pass the same counter.
+  const cutoff = nowSec - windowSeconds;
+  const row = await env.DB.prepare(
+    `INSERT INTO rate_limits (key, window_start, count) VALUES (?, ?, 1)
+     ON CONFLICT(key) DO UPDATE SET
+       count = CASE WHEN window_start <= ? THEN 1 ELSE count + 1 END,
+       window_start = CASE WHEN window_start <= ? THEN excluded.window_start ELSE window_start END
+     RETURNING window_start, count`
+  ).bind(key, nowSec, cutoff, cutoff).first<{ window_start: number; count: number }>();
+  if (!row || row.count > limit) {
+    return { allowed: false, retryAfter: Math.max(1, windowSeconds - (nowSec - (row?.window_start ?? nowSec))) };
   }
-  if (existing.count >= limit) {
-    const retryAfter = Math.max(1, windowSeconds - (nowSec - existing.window_start));
-    return { allowed: false, retryAfter };
-  }
-  await env.DB.prepare(
-    `UPDATE rate_limits SET count = count + 1 WHERE key = ?`
-  ).bind(key).run();
   return { allowed: true, retryAfter: 0 };
 }
 
@@ -829,11 +823,28 @@ function scheduleConflict(kindLabel: string, dates: string[]): Response {
   );
 }
 
+const MAX_JSON_BYTES = 256 * 1024;
+
 async function readBody<T = any>(request: Request): Promise<T | null> {
+  if (Number(request.headers.get('Content-Length') || 0) > MAX_JSON_BYTES || !request.body) return null;
+  const reader = request.body.getReader();
+  let bytes = 0;
+  const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: false });
+  let text = '';
   try {
-    return (await request.json()) as T;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > MAX_JSON_BYTES) { await reader.cancel(); return null; }
+      text += decoder.decode(value, { stream: true });
+    }
+    const parsed = JSON.parse(text + decoder.decode());
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as T : null;
   } catch {
     return null;
+  } finally {
+    reader.releaseLock();
   }
 }
 
@@ -851,7 +862,7 @@ const RELEASE_FRONTEND_BASE = 'https://raw.githubusercontent.com/nodeparadoxs/ma
 // Must match <meta name="arcade-build"> in index.html. If the deployed
 // ASSETS bundle is from an older build (worker-only deploy), the SPA shell
 // is served from the committed release/ copy on GitHub instead.
-const FRONTEND_BUILD = '2026-12-27-arcade616-3';
+const FRONTEND_BUILD = '2026-12-29-arcade616-hardening';
 
 async function serveReleasedFrontend(request: Request, path: string): Promise<Response | null> {
   // Fallback only: the caller tries the deployed ASSETS bundle first. This
@@ -894,6 +905,13 @@ export default {
     const ip = clientIp(request);
 
     try {
+      // Browsers send Origin on write requests. Reject cross-origin mutations
+      // before touching the database; server clients without Origin still work.
+      const origin = request.headers.get('Origin');
+      if (path.startsWith('/api/') && !['GET', 'HEAD', 'OPTIONS'].includes(method) &&
+          (origin !== null && origin !== url.origin)) {
+        return err('Cross-site request blocked', 403);
+      }
       // Real robots.txt disallowing /admin and /api/
       if (path === '/robots.txt') {
         return new Response(`User-agent: *\nDisallow: /admin\nDisallow: /api/\nSitemap: ${url.origin}/sitemap.xml\n`, {
@@ -1071,8 +1089,8 @@ export default {
         if (!rl.allowed) return err('Too many signup attempts. Please try again later.', 429, undefined, { 'Retry-After': String(rl.retryAfter) });
 
         const body = await readBody<{ username?: string; password?: string }>(request);
-        const username = (body?.username || '').trim();
-        const password = body?.password || '';
+        const username = typeof body?.username === 'string' ? body.username.trim() : '';
+        const password = typeof body?.password === 'string' ? body.password : '';
         if (!/^[a-zA-Z0-9_.-]{3,24}$/.test(username)) {
           return err('Username must be 3–24 characters (letters, numbers, _, ., -)');
         }
@@ -1102,10 +1120,10 @@ export default {
         if (!rl.allowed) return err('Too many login attempts. Please try again later.', 429, undefined, { 'Retry-After': String(rl.retryAfter) });
 
         const body = await readBody<{ username?: string; password?: string }>(request);
-        const username = (body?.username || '').trim();
-        const password = body?.password || '';
+        const username = typeof body?.username === 'string' ? body.username.trim() : '';
+        const password = typeof body?.password === 'string' ? body.password : '';
         const user = await env.DB.prepare(`SELECT * FROM users WHERE username = ?`).bind(username).first<UserRow>();
-        if (!user || !(await verifyPassword(password, user.password_hash, user.password_salt))) {
+        if (password.length > 128 || !user || !(await verifyPassword(password, user.password_hash, user.password_salt))) {
           return err('Invalid username or password', 401);
         }
         const token = await createSession(env, user.id);
@@ -1541,9 +1559,18 @@ export default {
         if ((adminCount?.c || 0) > 0) {
           return err('Admin account has already been claimed. Please sign in.', 403);
         }
-        const body = await readBody<{ username?: string; password?: string }>(request);
-        const username = (body?.username || '').trim();
-        const password = body?.password || '';
+        if (!env.ADMIN_SETUP_TOKEN || env.ADMIN_SETUP_TOKEN.length < 32) {
+          return err('First-time admin setup is not configured. Contact the site owner.', 503);
+        }
+        const body = await readBody<{ username?: string; password?: string; setupToken?: string }>(request);
+        const supplied = typeof body?.setupToken === 'string' ? body.setupToken : '';
+        // Compare fixed-length digests without early exits.
+        const [actual, expected] = await Promise.all([sha256Hex(supplied), sha256Hex(env.ADMIN_SETUP_TOKEN)]);
+        let diff = 0;
+        for (let n = 0; n < expected.length; n++) diff |= actual.charCodeAt(n) ^ expected.charCodeAt(n);
+        if (diff !== 0) return err('Invalid setup credentials', 403);
+        const username = typeof body?.username === 'string' ? body.username.trim() : '';
+        const password = typeof body?.password === 'string' ? body.password : '';
         if (!/^[a-zA-Z0-9_.-]{3,24}$/.test(username)) {
           return err('Admin username must be 3–24 characters');
         }
@@ -1577,10 +1604,10 @@ export default {
         if (!rl.allowed) return err('Too many login attempts. Please wait.', 429, undefined, { 'Retry-After': String(rl.retryAfter) });
 
         const body = await readBody<{ username?: string; password?: string }>(request);
-        const username = (body?.username || '').trim();
-        const password = body?.password || '';
+        const username = typeof body?.username === 'string' ? body.username.trim() : '';
+        const password = typeof body?.password === 'string' ? body.password : '';
         const user = await env.DB.prepare(`SELECT * FROM users WHERE username = ?`).bind(username).first<UserRow>();
-        if (!user || user.role !== 'admin' || !(await verifyPassword(password, user.password_hash, user.password_salt))) {
+        if (password.length > 128 || !user || user.role !== 'admin' || !(await verifyPassword(password, user.password_hash, user.password_salt))) {
           return err('Invalid admin credentials', 401);
         }
         const token = await createSession(env, user.id);
@@ -1867,7 +1894,7 @@ export default {
       return err('API endpoint not found', 404);
     } catch (e: any) {
       console.error('Worker error:', e);
-      return err(e?.message || 'Internal server error', 500);
+      return err('Internal server error', 500);
     }
   },
 };

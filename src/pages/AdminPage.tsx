@@ -8,6 +8,7 @@ export function AdminPage({ onBack }: { onBack: () => void }) {
   const [status, setStatus] = useState<{ needsSetup: boolean; isAdmin: boolean; user: { username: string } | null } | null>(null);
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [setupToken, setSetupToken] = useState('');
   const [authErr, setAuthErr] = useState('');
   const [tab, setTab] = useState<Tab>('overview');
   const [overview, setOverview] = useState<any>(null);
@@ -115,8 +116,8 @@ export function AdminPage({ onBack }: { onBack: () => void }) {
     setAuthErr('');
     try {
       const path = status?.needsSetup ? '/api/admin/setup' : '/api/admin/login';
-      await api<any>(path, { method: 'POST', body: JSON.stringify({ username: username.trim(), password }) });
-      setUsername(''); setPassword('');
+      await api<any>(path, { method: 'POST', body: JSON.stringify({ username: username.trim(), password, ...(status?.needsSetup ? { setupToken } : {}) }) });
+      setUsername(''); setPassword(''); setSetupToken('');
       await checkStatus();
     } catch (err: any) {
       setAuthErr(err.message);
@@ -140,7 +141,7 @@ export function AdminPage({ onBack }: { onBack: () => void }) {
               </h1>
               <p style={{ margin: 0, fontSize: 12, color: 'var(--text-muted)' }}>
                 {status.needsSetup
-                  ? 'No admin account exists yet. Claim ownership by creating your username and password below.'
+                  ? 'No admin account exists yet. The site owner must configure a private setup key before creating the administrator.'
                   : 'Enter your admin credentials to manage daily puzzles, content, and chat moderation.'}
               </p>
             </div>
@@ -154,6 +155,10 @@ export function AdminPage({ onBack }: { onBack: () => void }) {
               <label>Admin Password</label>
               <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} required minLength={status.needsSetup ? 8 : 8} placeholder={status.needsSetup ? 'Minimum 8 characters' : 'Your admin password'} />
             </div>
+            {status.needsSetup && <div className="field">
+              <label htmlFor="admin-setup-token">Private setup key</label>
+              <input id="admin-setup-token" type="password" autoComplete="off" value={setupToken} onChange={(e) => setSetupToken(e.target.value)} required minLength={32} />
+            </div>}
             {authErr && <div style={{ color: '#ff6b70', fontSize: 12, marginBottom: 10 }}>{authErr}</div>}
             <button className="btn btn-primary" style={{ width: '100%' }} type="submit">
               {status.needsSetup ? 'Claim Admin Dashboard' : 'Unlock Admin Dashboard'}

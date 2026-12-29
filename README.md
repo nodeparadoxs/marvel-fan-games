@@ -46,3 +46,6 @@ npm run dev:local          # serve Worker + dist/ at http://localhost:8787 (in-m
   `worker/index.ts`): after `npm run build`, copy `dist/` into `release/` and update the two
   hashed asset filenames in `worker/index.ts` before pushing/deploying.
 - Preserve existing bindings/routes exactly (`wrangler.jsonc`: `DB` D1, `ASSETS` static assets).
+
+### First administrator
+For a fresh database, configure a randomly generated setup key of at least 32 characters as the Cloudflare Worker secret `ADMIN_SETUP_TOKEN` (never commit it). Open `/admin` and enter the key along with your new admin credentials. After setup, remove the key; existing administrators can sign in normally without it. The first-time endpoint intentionally stays disabled without the key. For local testing, use an isolated database and a local development secret.

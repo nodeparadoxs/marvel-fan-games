@@ -128,7 +128,7 @@ export function getSessionToken(request: Request): string | null {
     if (idx < 0) continue;
     const k = part.slice(0, idx).trim();
     if (k === SESSION_COOKIE) {
-      return decodeURIComponent(part.slice(idx + 1).trim());
+      try { return decodeURIComponent(part.slice(idx + 1).trim()); } catch { return null; }
     }
   }
   return null;

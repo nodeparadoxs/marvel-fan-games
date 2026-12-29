@@ -2,6 +2,7 @@ export interface Env {
   DB: D1Database;
   ASSETS: Fetcher;
   TOKEN_SECRET?: string;
+  ADMIN_SETUP_TOKEN?: string;
 }
 
 export interface UserRow {
