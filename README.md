@@ -63,6 +63,23 @@ locks each result. Tied votes stay open. Finish above 50% to win.
 For production, apply `migrations/0006_incursion.sql` to D1 and deploy
 the Worker together with the built dist assets. Rooms expire after two hours and are purged on new room creation. Anyone with the link can join and read the room chat. If the host disconnects, an active agent can take over. Creation, membership and chat rate are bounded; no Daily streaks are changed. Incursion frame questions also draw from the expanded clean scene pool.
 
+### Unlimited Frame quality pass
+
+Audit on December 30, 2026 decoded 154 of 165 distinct configured scene variants
+(successful HTTP alone is not a quality check). Eleven requests failed or timed
+out, and four successfully decoded scenes were especially dark. The failed and
+dark URLs are quarantined from newly generated Unlimited/Incursion clues only.
+Migration 0008 adds 29 manually inspected, brighter and distinct movie/show
+scene stills from eight titles, preserving the full eligible title pool and
+the two-miss unlock mechanic. Previously sealed rounds can still finish;
+scheduled Daily frame/bonus rules and player history are unchanged.
+
+The Unlimited browser now samples decoded pixels, rejects transparent,
+uniform or near-black images, displays a loading state, times out stalled
+clues and offers no-penalty retry/skip. A user-controlled brightness button
+helps with intentionally dark but valid scene stills. Run `npm test` and the
+multi-viewport regression `scripts/test-frame-browser.cjs`.
+
 ### Incursion V2 — Collision Protocol (review)
 
 The four-team mode lives at `/incursion/v2`; the original cooperative mode at
@@ -88,4 +105,4 @@ changes to legacy rooms are required.
   with Chromium and Playwright available (set CHROMIUM_EXECUTABLE and
   PLAYWRIGHT_PATH as needed).
 
-Review URL: https://cc1dc567-marvel-fan-games.stuff4rad.workers.dev/incursion/v2
+Original visual review URL (unchanged): https://cc1dc567-marvel-fan-games.stuff4rad.workers.dev/incursion/v2

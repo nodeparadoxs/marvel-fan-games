@@ -10,12 +10,12 @@ const assert=require('node:assert/strict');
  try{
   for(const viewport of [{width:320,height:568},{width:390,height:844},{width:1365,height:900}]){
    const context=await browser.newContext({viewport,isMobile:viewport.width<500,hasTouch:viewport.width<500,deviceScaleFactor:1});
-   let fail=false, failApi=false;
-   await context.route('**/*',r=>{
+   let fail=false, failApi=false, blank=false, delayed=false;
+   await context.route('**/*',async r=>{
     const url=r.request().url();
     if(!url.startsWith(base))return r.abort();
     if(url.includes('/api/unlimited/new?game=frame')&&failApi){failApi=false;return r.fulfill({status:503,contentType:'application/json',body:'{"error":"Simulated offline"}'})}
-    if(url.includes('/api/img/'))return fail?r.fulfill({status:502,body:'failed'}):r.fulfill({status:200,contentType:'image/svg+xml',body:image});
+    if(url.includes('/api/img/')){if(delayed)await new Promise(r=>setTimeout(r,1300));return fail?r.fulfill({status:502,body:'failed'}):r.fulfill({status:200,contentType:'image/svg+xml',body:blank?'<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360"><rect width="640" height="360" fill="black"/></svg>':image});}
     return r.continue();
    });
    const p=await context.newPage();const errors=[];p.on('pageerror',e=>errors.push(e.message));
@@ -50,7 +50,7 @@ const assert=require('node:assert/strict');
    await p.reload();await progress.waitFor();
    assert.equal(await pos(),cursor);assert.equal(await src(),active);
    const guess=async title=>{
-    const input=p.getByRole('combobox').first();await input.fill(title);await input.press('Enter');
+    const input=p.getByRole('combobox').first();await p.waitForFunction(()=>!document.querySelector('[role=combobox]').disabled);await input.fill(title);await input.press('Enter');
    };
    for(let n=1;n<=6;n++){
     if(n>1)await p.waitForTimeout(950);
@@ -74,11 +74,19 @@ const assert=require('node:assert/strict');
    await p.waitForFunction(()=>document.querySelector('.media-frame img')?.naturalWidth>0);
    fail=true;await p.getByRole('button',{name:'New Frame',exact:true}).click();await p.getByRole('button',{name:'Skip frame'}).waitFor();assert.equal(await pos(),advance());
    fail=false;await p.getByRole('button',{name:'Skip frame'}).click();await progress.waitFor();assert.equal(await pos(),advance());
+   blank=true;await p.getByRole('button',{name:'New Frame',exact:true}).click();
+   await p.getByText('This scene is blank or too dark to play.',{exact:true}).waitFor();assert.equal(await pos(),advance());
+   assert.ok(await p.getByRole('combobox').first().isDisabled(),'No guessing against a blank scene');
+   blank=false;await p.getByRole('button',{name:'Retry image'}).click();await p.getByRole('button',{name:'Brighten scene'}).waitFor();
+   await p.getByRole('button',{name:'Brighten scene'}).click();assert.equal(await p.locator('.frame-brightened').count(),1);
+   delayed=true;await p.getByRole('button',{name:'Skip unclear scene'}).click();await p.getByText('Loading scene…',{exact:true}).waitFor();assert.equal(await pos(),advance());
+   assert.ok(await p.getByRole('combobox').first().isDisabled());delayed=false;
+   await p.getByRole('button',{name:'Brighten scene'}).waitFor();
    failApi=true;await p.getByRole('button',{name:'New Frame',exact:true}).click();
    await p.getByText('Simulated offline').waitFor();await p.getByRole('button',{name:'Retry',exact:true}).click();await progress.waitFor();
    assert.equal(await pos(),advance());assert.deepEqual(errors,[]);
 
-   console.log('PASS '+viewport.width+'px: mobile nav fit, shuffle progression, 2/4/6-miss clue unlocks, refresh/guess restoration, image retry & skip, API retry');
+   console.log('PASS '+viewport.width+'px: mobile nav fit, shuffle progression, 2/4/6-miss clue unlocks, refresh/guess restoration, blank pixel detection, loading indicator, brightness, image retry & skip, API retry');
    await context.close();
   }
  }finally{await browser.close();server.close()}

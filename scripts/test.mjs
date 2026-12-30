@@ -12,11 +12,14 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 // Bundle pure TS libs for unit tests
 execFileSync(path.join(root, 'node_modules/.bin/esbuild'), [
-  path.join(root, 'src/lib/search.ts'), path.join(root, 'src/lib/storage.ts'),
+  path.join(root, 'src/lib/search.ts'), path.join(root, 'src/lib/storage.ts'), path.join(root, 'src/lib/frameQuality.ts'),
   '--bundle', '--format=esm', `--outdir=/tmp/marvel-unit-${process.pid}`,
 ], { stdio: 'inherit' });
 const search = await import(`/tmp/marvel-unit-${process.pid}/search.js`);
 const storage = await import(`/tmp/marvel-unit-${process.pid}/storage.js`);
+const quality = await import(`/tmp/marvel-unit-${process.pid}/frameQuality.js`);
+execFileSync(path.join(root,'node_modules/.bin/esbuild'),[path.join(root,'worker/frame-scenes.ts'),'--bundle','--format=esm',`--outfile=/tmp/marvel-unit-${process.pid}/frame-scenes.js`]);
+const sceneAudit=await import(`/tmp/marvel-unit-${process.pid}/frame-scenes.js`);
 
 installCacheStub();
 const worker = await loadWorker();
@@ -33,6 +36,16 @@ const post = (pathName, body, headers = {}) => call(pathName, {
   method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body),
 });
 const DATE = '2026-12-27'; // Day #4: Ant-Man frame, Iron Man blur, con-006
+
+test('decoded frame rejects pure black, transparent, flat and near-black images while retaining real dark scenes',()=>{
+  const make=(fn)=>new Uint8ClampedArray(Array.from({length:128*72},(_,i)=>fn(i)).flat());
+  assert.equal(quality.assessFramePixels(make(()=>[0,0,0,255]),640,360),'blank');
+  assert.equal(quality.assessFramePixels(make(()=>[150,200,255,0]),640,360),'blank');
+  assert.equal(quality.assessFramePixels(make(()=>[135,135,135,255]),640,360),'blank');
+  assert.equal(quality.assessFramePixels(make(i=>[i%10,i%10,i%10,255]),640,360),'blank');
+  assert.equal(quality.assessFramePixels(make(i=>i%7===0?[150,160,220,255]:[9,17,28,255]),640,360),'ready');
+  assert.equal(quality.assessFramePixels(make(i=>[i%255,40,60,255]),20,20),'blank');
+});
 
 // ---------- unit: autocomplete ranking / aliases / invalid guess ----------
 const heroOptions = [
@@ -253,11 +266,13 @@ test('Unlimited Frame shuffles the entire eligible title deck and rotates starti
   const options=movie=>{
     const keys=new Set();
     return [{url:movie.frame1_url,hint:movie.frame1_hint,crop:!!movie.frame1_contains_title_character},{url:movie.frame2_url,hint:movie.frame2_hint,crop:movie.frame2_contains_title_character!==0},...extras.filter(e=>e.movie_id===movie.id).map(e=>({url:e.image_url,hint:e.hint,crop:false}))]
-      .filter(e=>e.url&&e.url!==broken&&!keys.has(e.url)&&(keys.add(e.url),true));
+      .filter(e=>e.url&&e.url!==broken&&!sceneAudit.UNLIMITED_FRAME_QUARANTINE.has(e.url)&&!keys.has(e.url)&&(keys.add(e.url),true));
   };
   const eligible=movies.map(m=>({row:m,scenes:options(m)})).filter(e=>e.scenes.length>=2&&e.scenes.some(s=>!s.crop));
   const proxy=url=>db.prepare('SELECT source_url,variant FROM image_proxy_tokens WHERE token=?').get(url.split('/').pop());
   assert.ok(eligible.length>=50);
+  assert.ok(sceneAudit.UNLIMITED_FRAME_QUARANTINE.size>=10);
+  assert.ok(eligible.every(e=>e.scenes.every(s=>!sceneAudit.UNLIMITED_FRAME_QUARANTINE.has(s.url))));
   let previous='', lastTitle='', fourScenes=false, twoScenes=false;const firstCycle=new Map();
   for(let cycle=0;cycle<2;cycle++){
     const seen=new Set();
