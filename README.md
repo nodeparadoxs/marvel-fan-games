@@ -62,3 +62,30 @@ locks each result. Tied votes stay open. Finish above 50% to win.
 
 For production, apply `migrations/0006_incursion.sql` to D1 and deploy
 the Worker together with the built dist assets. Rooms expire after two hours and are purged on new room creation. Anyone with the link can join and read the room chat. If the host disconnects, an active agent can take over. Creation, membership and chat rate are bounded; no Daily streaks are changed. Incursion frame questions also draw from the expanded clean scene pool.
+
+### Incursion V2 — Collision Protocol (review)
+
+The four-team mode lives at `/incursion/v2`; the original cooperative mode at
+`/incursion` is unchanged. The separate version URL is intended for review
+before production traffic changes. Rooms use the existing bounded Incursion
+table with a distinct **v2-** identifier and token namespace, so no migration or
+changes to legacy rooms are required.
+
+- Four Earths, up to four real agents per team. Invite-only by default; hosts
+  can open matchmaking to real strangers when desired. All four teams must
+  be occupied and ready before the host starts. Practice is a separate,
+  explicitly labelled simulation and cannot appear in public matchmaking.
+- The same ten question types as the existing game are shuffled. Each agent
+  has one immutable answer; missed votes count against team accuracy.
+  Wrong-answer percentages move worlds toward convergence. Server-side
+  first-contact geometry determines the destroyed pair; sudden death uses
+  the next higher team accuracy, with ties continuing.
+- Server-authoritative deadlines, atomic version checks, reconnectable
+  sessions, capped room creation and bounded chat. No answer keys or opposing
+  answers are exposed before a synchronized reveal.
+- Run `npm test`, `npm run typecheck:worker`, `npm run build`.
+  Optional multi-client browser regression: `node scripts/test-incursion-v2-browser.mjs`
+  with Chromium and Playwright available (set CHROMIUM_EXECUTABLE and
+  PLAYWRIGHT_PATH as needed).
+
+Review URL: https://cc1dc567-marvel-fan-games.stuff4rad.workers.dev/incursion/v2

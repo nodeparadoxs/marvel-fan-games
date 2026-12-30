@@ -1,4 +1,5 @@
 import { incursion } from './incursion';
+import { incursionV2 } from './incursion-v2';
 import { liveGauntlet } from './live-gauntlet';
 import { extraScenes, scenesFor, type FrameScene } from './frame-scenes';
 import type { Env, UserRow, PublicUser, StreakRow, ConnGroup, TimelineEvent } from './types';
@@ -895,7 +896,7 @@ const RELEASE_FRONTEND_BASE = 'https://raw.githubusercontent.com/nodeparadoxs/ma
 // Must match <meta name="arcade-build"> in index.html. If the deployed
 // ASSETS bundle is from an older build (worker-only deploy), the SPA shell
 // is served from the committed release/ copy on GitHub instead.
-const FRONTEND_BUILD = '2026-12-30-incursion-frame-variety1';
+const FRONTEND_BUILD = '2026-12-30-incursion-v2-preview1';
 
 async function serveReleasedFrontend(request: Request, path: string): Promise<Response | null> {
   // Fallback only: the caller tries the deployed ASSETS bundle first. This
@@ -941,6 +942,15 @@ export default {
     const ip = clientIp(request);
 
     try {
+      // A version URL is a review surface, not a second copy of the account/admin APIs.
+      if (url.hostname.endsWith('-marvel-fan-games.stuff4rad.workers.dev')) {
+        const previewPath = path === '/incursion/v2' || path === '/api/incursion/v2' || path.startsWith('/assets/') || /^\/incursion\/(atlas|dome|tower)\.webp$/.test(path) || path.startsWith('/api/img/');
+        if (path === '/robots.txt') return new Response('User-agent: *\nDisallow: /\n', {headers:{'Content-Type':'text/plain','X-Robots-Tag':'noindex'}});
+        if (!previewPath) {
+          if (path.startsWith('/api/')) return err('Not available on the Incursion preview',404);
+          return Response.redirect('https://marvel-fan-games.stuff4rad.workers.dev'+path,302);
+        }
+      }
       // Real robots.txt disallowing /admin and /api/
       if (path === '/robots.txt') {
         return new Response(`User-agent: *\nDisallow: /admin\nDisallow: /api/\nSitemap: ${url.origin}/sitemap.xml\n`, {
@@ -1004,7 +1014,7 @@ export default {
         return withSecurityHeaders(assetRes);
       }
 
-      if (path === '/api/incursion') {
+      if (path === '/api/incursion' || path === '/api/incursion/v2') {
         if (method !== 'POST') return err('Method not allowed', 405, undefined, { Allow: 'POST' });
         const origin = request.headers.get('Origin');
         if (origin !== url.origin) return err('Cross-origin request', 403);
@@ -1017,7 +1027,7 @@ export default {
             window_start=CASE WHEN window_start<=? THEN excluded.window_start ELSE window_start END
           WHERE window_start<=? OR count<600 RETURNING count`).bind('incursion:'+ip,now,cutoff,cutoff,cutoff).first<{count:number}>();
         if (!rate) return err('Slow down and retry shortly', 429, undefined, {'Retry-After':'60'});
-        return withSecurityHeaders(await incursion(request, env, async (source,blur,brightness) => issueImageUrl(env, await getSigningSecret(env), source, blur ? 'blur' : frameVariant(brightness)), ip));
+        return withSecurityHeaders(await (path.endsWith('/v2') ? incursionV2 : incursion)(request, env, async (source,blur,brightness) => issueImageUrl(env, await getSigningSecret(env), source, blur ? 'blur' : frameVariant(brightness)), ip));
       }
       if (path.startsWith('/api/gauntlet/')) {
         if (method === 'POST' && path.endsWith('/join')) {

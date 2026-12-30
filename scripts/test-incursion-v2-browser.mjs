@@ -1,0 +1,51 @@
+import {createRequire} from 'node:module';
+import {makeDb,serve} from './local-harness.mjs';
+import assert from 'node:assert/strict';
+const require=createRequire(import.meta.url);
+const {chromium}=require(process.env.PLAYWRIGHT_PATH||'/opt/codex/runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright');
+const db=makeDb(),server=await serve(8793,db),base='http://localhost:8793';
+const browser=await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE||'/tmp/chromium',args:['--no-sandbox','--disable-dev-shm-usage','--disable-gpu']});
+const pages=[],errors=[];
+const pause=ms=>new Promise(r=>setTimeout(r,ms));
+const state=id=>JSON.parse(db.prepare('SELECT state FROM incursions WHERE id=?').get(id).state);
+const set=(id,s)=>db.prepare('UPDATE incursions SET state=?,version=version+1 WHERE id=?').run(JSON.stringify(s),id);
+async function page(width,height){const c=await browser.newContext({viewport:{width,height}});const p=await c.newPage();p.on('pageerror',e=>errors.push(e.message));pages.push(p);return p}
+async function noOverflow(p){assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1),'Horizontal overflow at '+JSON.stringify(p.viewportSize()))}
+try{
+ const host=await page(1365,900);await host.goto(base+'/incursion/v2');await host.getByText('Pick your universe.').waitFor();await noOverflow(host);
+ await host.screenshot({path:'/tmp/inc-v2-landing-desktop.png',fullPage:true});
+ const small=await page(390,844);await small.goto(base+'/incursion/v2');await small.getByText('Pick your universe.').waitFor();await noOverflow(small);await small.screenshot({path:'/tmp/inc-v2-landing-mobile.png',fullPage:true});
+ await host.getByRole('button',{name:'Create friends lobby'}).click();
+ await host.getByText('ASSEMBLE YOUR EARTH.').waitFor();const link=host.url(),id=new URL(link).searchParams.get('room');assert.match(id,/^v2-/);
+ await small.goto(link);await small.getByText('ASSEMBLE YOUR EARTH.').waitFor();await small.getByRole('button',{name:/Earth-1610/}).click();await small.getByRole('button',{name:'Ready up'}).click();
+ await host.getByRole('button',{name:'Ready up'}).click();
+ await host.getByRole('checkbox',{name:/Open to strangers/}).check();
+ await host.getByText('PUBLIC MATCHMAKING').waitFor();
+ const third=await page(1280,800);await third.goto(base+'/incursion/v2');await third.getByRole('button',{name:'Play with strangers'}).click();await third.getByText('ASSEMBLE YOUR EARTH.').waitFor();assert.equal(new URL(third.url()).searchParams.get('room'),id);
+ await third.getByRole('button',{name:/Earth-838/}).click();await third.getByRole('button',{name:'Ready up'}).click();
+ const fourth=await page(320,568);await fourth.goto(link);await fourth.getByText('ASSEMBLE YOUR EARTH.').waitFor();await fourth.getByRole('button',{name:/Earth-199999/}).click();await fourth.getByRole('button',{name:'Ready up'}).click();await noOverflow(fourth);
+ await host.getByRole('button',{name:'Launch incursion'}).waitFor();await pause(2500);
+ await host.screenshot({path:'/tmp/inc-v2-lobby-desktop.png',fullPage:true});await small.screenshot({path:'/tmp/inc-v2-lobby-mobile.png',fullPage:true});
+ await host.getByRole('button',{name:'Launch incursion'}).click();
+ for(const p of [host,small,third,fourth])await p.getByText('ROUND 01').waitFor({timeout:12000});
+ for(const p of [host,small,third,fourth])await noOverflow(p);
+ await host.screenshot({path:'/tmp/inc-v2-battle-desktop.png',fullPage:true});await small.screenshot({path:'/tmp/inc-v2-battle-mobile.png',fullPage:true});await fourth.screenshot({path:'/tmp/inc-v2-battle-320.png',fullPage:true});
+ let s=state(id);s.teams[1].damage=23;s.teams[2].damage=23;set(id,s);await pause(2500);
+ let q=state(id).deck[0];const wrong=(q.key+1)%q.options.length;
+ const coordsBefore=await host.locator('.iv-world').nth(1).evaluate(e=>({x:e.getBoundingClientRect().left,y:e.getBoundingClientRect().top}));
+ await Promise.all([host,small,third,fourth].map((p,i)=>p.locator('.iv-options button').nth(i===1||i===2?wrong:q.key).click()));
+ await host.getByText('Correct answer',{exact:true}).waitFor({timeout:10000});await pause(900);
+ const coordsAfter=await host.locator('.iv-world').nth(1).evaluate(e=>({x:e.getBoundingClientRect().left,y:e.getBoundingClientRect().top}));
+ assert.ok(Math.hypot(coordsBefore.x-coordsAfter.x,coordsBefore.y-coordsAfter.y)>5,'No visible movement');
+ await host.getByText('INCURSION DETECTED').waitFor();await host.screenshot({path:'/tmp/inc-v2-collision-desktop.png',fullPage:true});await small.screenshot({path:'/tmp/inc-v2-collision-mobile.png',fullPage:true});
+ await host.getByText('FINAL TWO / SUDDEN DEATH').waitFor({timeout:15000});
+ await host.screenshot({path:'/tmp/inc-v2-sudden-desktop.png',fullPage:true});
+ assert.equal(await small.getByText('Spectating',{exact:true}).count(),1);
+ s=state(id);q=s.deck[s.round%s.deck.length];const wrong2=(q.key+1)%q.options.length;await host.locator('.iv-options button').nth(q.key).click();await fourth.locator('.iv-options button').nth(wrong2).click();
+ await host.getByText('Earth-616 SURVIVES').waitFor({timeout:15000});
+ await pause(1800);await host.screenshot({path:'/tmp/inc-v2-winner-desktop.png',fullPage:true});
+ await small.reload();await small.getByText('FINAL TWO / SUDDEN DEATH').waitFor({timeout:15000});
+ assert.equal(errors.length,0,JSON.stringify(errors));console.log('4 real browser clients: invite, public matchmaking, all ready, synchronized question, collision animation, sudden death, reconnect, responsive 320/390/desktop; no errors');
+ // Practice is intentionally separate and starts with just one real user.
+ const practice=await page(390,844);await practice.goto(base+'/incursion/v2');await practice.getByRole('button',{name:/Solo practice/}).click();await practice.getByText('TRAINING SIMULATION').waitFor();await practice.getByRole('button',{name:'Ready up'}).click();await practice.getByRole('button',{name:'Launch practice'}).click();await practice.getByText('TRAINING / SIMULATED').waitFor();await noOverflow(practice);console.log('Solo practice visibly labelled; no public matchmaking.');
+}finally{await browser.close();server.close()}
