@@ -46,10 +46,10 @@ test('five simultaneous real players, same question, no spoilers, shared 2s reve
 });
 test('20s fallback uses AI seats, valid delays and errors; missed answer receives zero',async()=>{
   const j=await call('join',5); assert.equal(j.room.phase,'lobby');assert.equal(j.room.players.length,1);
-  assert.equal((await call('presence')).waiting,1);
-  now+=19999;assert.equal((await call('sync',5)).room.phase,'lobby');
+  const snapshot=await call('presence');assert.equal(snapshot.waiting,1);assert.equal(snapshot.remainingMs,20000);
+  now+=19999;assert.equal((await call('presence')).remainingMs,1);assert.equal((await call('sync',5)).room.phase,'lobby');
   now++;let room=(await call('sync',5)).room;
-  assert.equal(room.phase,'question');assert.equal(room.players.length,5);assert.equal((await call('presence')).waiting,0);
+  assert.equal(room.phase,'question');assert.equal(room.players.length,5);assert.deepEqual(await call('presence'),{status:200,waiting:0,remainingMs:0});
   const r=stored().find(r=>r.id===room.id);
   assert.equal(r.players.filter(p=>p.bot).length,4);
   assert.ok(r.players.filter(p=>p.bot).every(p=>p.skill>=.49&&p.skill<=.81));
@@ -66,7 +66,7 @@ test('20s fallback uses AI seats, valid delays and errors; missed answer receive
   assert.equal((await call('sync',5)).room,null);
   assert.equal((await call('join',6)).room.phase,'lobby');
   assert.equal((await call('leave',6)).room,null);
-  assert.equal((await call('presence')).waiting,0);
+  assert.deepEqual(await call('presence'),{status:200,waiting:0,remainingMs:0});
 });
 test('auth isolation, cross-origin and oversized messages are rejected',async()=>{
   const cross=await worker.fetch(new Request('http://localhost/api/gauntlet/join',{method:'POST',headers:{Origin:'https://elsewhere.example','Content-Type':'application/json'},body:JSON.stringify({token:tokens[0]})}),env,ctx);

@@ -1,6 +1,6 @@
 import type { Env, UserRow } from './types';
 import { sha256Hex, randomId } from './crypto';
-import { newRoom, person, advance, choose, startRoom, view, REACTIONS, type Room, type Question, type Tier } from '../src/live/engine';
+import { newRoom, person, advance, choose, startRoom, view, REACTIONS, LEASE, type Room, type Question, type Tier } from '../src/live/engine';
 const CAP=16;
 const TIERS: [Tier,number][]=[['easy',3],['medium',3],['hard',3],['deep',1]];
 interface Row {version:number;rooms_json:string}
@@ -31,9 +31,12 @@ export async function liveGauntlet(request:Request,env:Env,user:UserRow|null):Pr
   const action=path.split('/').at(-1);
   if(action==='presence'&&request.method==='GET'){
     const row=await env.DB.prepare('SELECT rooms_json FROM live_gauntlet_state WHERE id=1').first<{rooms_json:string}>();
-    if(!row)return respond({waiting:0});
+    if(!row)return respond({waiting:0,remainingMs:0});
     const now=Date.now(), rooms=JSON.parse(row.rooms_json) as Room[];
-    return respond({waiting:rooms.find(r=>r.phase==='lobby'&&r.deadline>now)?.players.filter(p=>now-p.lastSeen<=30000).length??0});
+    const lobby=rooms.find(r=>r.phase==='lobby'&&r.deadline>now);
+    const players=lobby?.players.filter(p=>now-p.lastSeen<LEASE)??[];
+    const remainingMs=lobby&&players.length?Math.max(0,Math.min(lobby.deadline,...players.map(p=>p.lastSeen+LEASE))-now):0;
+    return respond({waiting:remainingMs>0?players.length:0,remainingMs});
   }
   if(request.method!=='POST'||!['join','sync','answer','leave','react'].includes(action||''))return respond({error:'Not found'},404);
   if(request.headers.get('Origin')&&request.headers.get('Origin')!==new URL(request.url).origin)return respond({error:'Cross-origin request'},403);

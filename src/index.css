@@ -1721,3 +1721,23 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .live-invite-mark{font-size:23px;color:#f5b731}.live-invite>span:nth-child(2){flex:1;display:grid;gap:3px}.live-invite strong{font-size:14px}.live-invite small{color:var(--text-muted);font-size:11px}.live-invite>b{color:#f5b731;white-space:nowrap;font-size:11px;letter-spacing:.06em}.live-invite:hover{border-color:#f5b731}.live-nav-count{background:#f5b731;color:#111;padding:2px 5px;border-radius:10px;font-size:10px}.nav-tab.live-nav:not(.active){color:#f5b731}
 @media(max-width:760px){.header-inner{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 8px;padding:7px 10px}.brand{grid-row:1;grid-column:1;overflow:visible}.brand-text{display:flex}.brand-title{font-size:19px;white-space:nowrap}.brand-sub{display:none}.header-actions{grid-row:1;grid-column:2;justify-content:flex-end}.header-actions .btn-sm{max-width:104px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.nav-tabs{grid-row:2;grid-column:1/-1;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:3px;width:100%}.nav-tab{justify-content:center;font-size:12px;min-height:36px;padding:5px;white-space:nowrap}.nav-tab svg{display:none}.stage-anchor,.game-card,.gauntlet-banner,.chatbox{scroll-margin-top:115px}.live-invite{margin-top:9px}}
 @media(max-width:360px){.brand-title{font-size:15px}.brand{gap:5px}.brand-mark{height:27px;width:27px}.header-actions{gap:4px}.header-actions .icon-btn{display:none}.header-actions .btn-sm{max-width:85px}.live-invite small{font-size:10px}}
+
+/* Unlimited Frame — make the variety visible, without crowding the image. */
+.frame-pool-progress{display:flex;align-items:center;flex-wrap:wrap;gap:3px 7px;margin-top:8px;font-size:11px;color:var(--text-muted)}
+.frame-pool-progress>span:first-child{font-weight:800;letter-spacing:.09em;color:var(--gold);font-size:10px}
+.frame-pool-progress b{color:var(--text);font-size:11px}
+.frame-pool-progress small{font-size:10px}
+.frame-pool-track{height:3px;flex:0 0 100%;max-width:220px;background:var(--surface-3);border-radius:999px;overflow:hidden}
+.frame-pool-track i{display:block;height:100%;background:var(--gold);border-radius:999px}
+.frame-image-fallback{height:100%;display:flex;flex-direction:column;gap:10px;align-items:center;justify-content:center;padding:12px;text-align:center;color:var(--text-muted);font-size:13px}
+.frame-image-fallback p{margin:0}
+.frame-image-fallback>div{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}
+.frame-image-fallback button{min-height:40px}
+.nav-tab.incursion-nav{color:#72e6ff;text-decoration:none}
+@media(max-width:760px){.nav-tabs{grid-template-columns:repeat(5,minmax(0,1fr))}.nav-tab{font-size:11px;padding:5px 2px;min-height:42px}.stage-anchor,.game-card,.gauntlet-banner,.chatbox{scroll-margin-top:121px}}
+@media(max-width:360px){.nav-tab{font-size:10px}.frame-pool-progress small{flex-basis:100%}}
+
+.frame-switcher-multi{display:grid;grid-template-columns:repeat(auto-fit,minmax(64px,1fr));width:min(100%,640px);margin-left:auto;margin-right:auto}
+.frame-switcher-multi .frame-tab{min-width:0;min-height:44px;display:flex;flex-wrap:wrap;justify-content:center;align-content:center;align-items:center;gap:2px 4px;padding:5px 3px;white-space:normal;font-size:12px}
+.frame-switcher-multi .frame-tab small{flex-basis:100%;font-size:10px;line-height:1.15}
+.frame-switcher:not(.frame-switcher-multi) .frame-tab{display:flex;align-items:center;justify-content:center;gap:4px}

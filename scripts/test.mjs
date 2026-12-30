@@ -244,6 +244,73 @@ test('timeline: spoofed attempt count ignored, invalid order rejected', async ()
 });
 
 // ---------- API: unlimited isolation ----------
+test('Unlimited Frame shuffles the entire eligible title deck and rotates starting scenes', async () => {
+  const dailyId=db.prepare('SELECT frame_movie_id FROM daily_schedule WHERE puzzle_date=?').get(DATE).frame_movie_id;
+  const movies=db.prepare('SELECT * FROM content_movies WHERE active=1 AND id != ?').all(dailyId);
+  const extras=db.prepare('SELECT * FROM content_frame_scenes WHERE active=1').all();
+  assert.ok(extras.length>=40,'expanded pool should contain dozens of extra vetted scenes');
+  const broken='https://www.doblu.com/wp-content/uploads/2017/02/doctorstrange11903.jpg';
+  const options=movie=>{
+    const keys=new Set();
+    return [{url:movie.frame1_url,hint:movie.frame1_hint,crop:!!movie.frame1_contains_title_character},{url:movie.frame2_url,hint:movie.frame2_hint,crop:movie.frame2_contains_title_character!==0},...extras.filter(e=>e.movie_id===movie.id).map(e=>({url:e.image_url,hint:e.hint,crop:false}))]
+      .filter(e=>e.url&&e.url!==broken&&!keys.has(e.url)&&(keys.add(e.url),true));
+  };
+  const eligible=movies.map(m=>({row:m,scenes:options(m)})).filter(e=>e.scenes.length>=2&&e.scenes.some(s=>!s.crop));
+  const proxy=url=>db.prepare('SELECT source_url,variant FROM image_proxy_tokens WHERE token=?').get(url.split('/').pop());
+  assert.ok(eligible.length>=50);
+  let previous='', lastTitle='', fourScenes=false, twoScenes=false;const firstCycle=new Map();
+  for(let cycle=0;cycle<2;cycle++){
+    const seen=new Set();
+    for(let i=0;i<eligible.length;i++){
+      const {status,body}=await call(`/api/unlimited/new?game=frame&date=${DATE}&exclude=${encodeURIComponent(previous)}`);
+      assert.equal(status,200);
+      assert.equal(body.framePoolSize,eligible.length);
+      assert.equal(body.framePoolPosition,i+1);
+      assert.equal(body.bonusAfterWrong,2);
+      assert.ok(body.stateToken.length<1800,'deck and scene IDs remain compact');
+      assert.equal(body.answer,undefined);
+      const source=proxy(body.frame1Url).source_url;
+      const entry=eligible.find(e=>e.scenes.some(scene=>scene.url===source));
+      assert.ok(entry,'each frame belongs to a curated title');
+      const {row,scenes}=entry;
+      const first= scenes.find(scene=>scene.url===source);
+      assert.equal(first.crop,false,'do not start with a hero giveaway');
+      assert.equal(body.frameCount,Math.min(4,scenes.length));
+      assert.notEqual(row.id,dailyId);assert.notEqual(row.id,lastTitle);
+      assert.ok(!seen.has(row.id),`${row.id} repeated before deck exhausted`);
+      seen.add(row.id);lastTitle=row.id;previous=body.stateToken;
+      if(cycle===0)firstCycle.set(row.id,source);
+      else if(scenes.filter(s=>!s.crop).length>1)assert.notEqual(source,firstCycle.get(row.id),'rotate starting scene next cycle');
+      if((body.frameCount===4&&!fourScenes)||(body.frameCount===2&&!twoScenes)){
+        const displayed=new Set([source]);let token=body.stateToken,guess;
+        const wrongs=eligible.filter(m=>m.row.id!==row.id).slice(0,7);
+        for(let n=1;n<=7;n++){
+          guess=await post('/api/unlimited/guess',{game:'frame',movieId:wrongs[n-1].row.id,stateToken:token,wrongCount:99});
+          assert.equal(guess.status,200);
+          token=guess.body.stateToken;
+          const expected=Math.min(body.frameCount-1,Math.floor(n/2));
+          assert.equal(guess.body.frameClues.length,expected);
+          for(const clue of guess.body.frameClues){
+            const p=proxy(clue.url),match=scenes.find(s=>s.url===p.source_url);
+            assert.ok(match);assert.notEqual(p.source_url,source);
+            if(n>=3)assert.equal(clue.hint,match.hint);
+            if(match.crop&&n<7)assert.match(p.variant,/^frame2/);
+            displayed.add(p.source_url);
+          }
+          assert.equal(displayed.size,1+expected);
+          assert.equal(guess.body.frame1Hint,n>=3?first.hint:undefined);
+          assert.equal(guess.body.finished,n===7);
+          if(n<7)assert.equal(guess.body.answer,undefined);
+          else assert.equal(guess.body.answer.id,row.id);
+        }
+        previous=guess.body.stateToken;
+        if(body.frameCount===4)fourScenes=true;else twoScenes=true;
+      }
+    }
+    assert.equal(seen.size,eligible.length);
+  }
+  assert.ok(fourScenes&&twoScenes,'verify both multi-clue and two-scene titles');
+});
 test('unlimited never serves today\'s Daily trivia/quotes/box-office pairs', async () => {
   const { body: day } = await call(`/api/daily?date=${DATE}`);
   const dailyTrivia = new Set(day.trivia.map((q) => q.id));

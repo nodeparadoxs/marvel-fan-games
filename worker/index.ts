@@ -1,4 +1,6 @@
+import { incursion } from './incursion';
 import { liveGauntlet } from './live-gauntlet';
+import { extraScenes, scenesFor, type FrameScene } from './frame-scenes';
 import type { Env, UserRow, PublicUser, StreakRow, ConnGroup, TimelineEvent } from './types';
 import { BOX_OFFICE_FILMS, boxOfficeFilm, EMOJI_PLOTS } from './content-extra';
 import {
@@ -127,6 +129,14 @@ function seededShuffle<T>(arr: T[], seedStr: string): T[] {
    the guess, and returns the next token. Spoofed wrongCount /
    attempt / mistakes fields from the client are ignored.
    ============================================================ */
+interface FrameDeck {
+  seed: string;
+  pool: string;
+  index: number;
+  cycle: number;
+  avoid?: string;
+  sceneSeed?: string;
+}
 interface RoundState {
   v: 1;
   mode: 'daily' | 'unlimited' | 'bonus';
@@ -135,6 +145,9 @@ interface RoundState {
   id?: string;
   n?: string;
   wrong?: number;
+  frameDeck?: FrameDeck;
+  frameFirst?: 1 | 2;
+  frameScenes?: string[];
   guessed?: string[];
   ids?: string[];
   orders?: Record<string, number[]>;
@@ -607,20 +620,50 @@ async function handleGuess(env: Env, secret: string, mode: 'daily' | 'unlimited'
     const nextWrong = correct ? wrongCount : wrongCount + 1;
     const finished = correct || nextWrong >= FRAME_MAX_GUESSES;
     const unlockHint = nextWrong >= 3 || finished;
+    if (mode === 'unlimited' && state.frameScenes?.length) {
+      const sceneMap = new Map(scenesFor(movie, await extraScenes(env, movie.id)).map(scene=>[scene.id,scene]));
+      const scenes = state.frameScenes.map(id => sceneMap.get(id));
+      if (scenes.some(scene => !scene)) return err('This frame set changed. Start a new frame to continue.', 409);
+      const ordered = scenes as FrameScene[];
+      const unlockedCount = finished ? ordered.length : Math.min(ordered.length, 1 + Math.floor(nextWrong / 2));
+      // A clean scene is shown as a readable still. A scene containing the
+      // hero is a softened side-crop until the round ends.
+      const frameClues = await Promise.all(ordered.slice(1, unlockedCount).map(async scene => ({
+        url: await issueImageUrl(env, secret, scene.url, scene.crop && !finished ? frame2Variant(scene.brightness) : frameVariant(scene.brightness)),
+        hint: unlockHint ? scene.hint : undefined,
+        clearUrl: finished && scene.crop ? await issueImageUrl(env, secret, scene.url, 'clear') : undefined,
+      })));
+      const firstBonus = frameClues[0];
+      return next({ wrong: nextWrong, guessed:[...(state.guessed || []),guessId], finished }, {
+        correct, finished, feedback:buildMovieFeedback(guessedMovie,movie),
+        frame1Hint: unlockHint ? ordered[0].hint : undefined,
+        frameClues,
+        // Old cached clients can still play a two-frame round.
+        frame2Url:firstBonus?.url, frame2ClearUrl:firstBonus?.clearUrl, frame2Hint:firstBonus?.hint,
+        answer:finished ? {id:movie.id,title:movie.title,year:movie.year,mediaType:movie.media_type,phase:movie.phase} : undefined,
+      });
+    }
     const unlockFrame2 = nextWrong >= FRAME_BONUS_AFTER || finished;
+    // Unlimited may start from the second curated scene. Keep its hint and
+    // the bonus (opposite scene) paired with that sealed orientation.
+    const reversed = mode === 'unlimited' && state.frameFirst === 2;
+    const firstHint = reversed ? movie.frame2_hint : movie.frame1_hint;
+    const bonusUrl = reversed ? movie.frame1_url : movie.frame2_url;
+    const bonusHint = reversed ? movie.frame1_hint : movie.frame2_hint;
+    const bonusBrightness = reversed ? movie.frame1_brightness : movie.frame2_brightness;
     const frame2Proxy = unlockFrame2 && !finished
-      ? await issueImageUrl(env, secret, movie.frame2_url, frame2Variant(movie.frame2_brightness))
+      ? await issueImageUrl(env, secret, bonusUrl, frame2Variant(bonusBrightness))
       : undefined;
-    const frame2Clear = finished ? await issueImageUrl(env, secret, movie.frame2_url, 'clear') : undefined;
+    const frame2Clear = finished ? await issueImageUrl(env, secret, bonusUrl, 'clear') : undefined;
     return next(
       { wrong: nextWrong, guessed: [...(state.guessed || []), guessId], finished },
       {
         correct, finished,
         feedback: buildMovieFeedback(guessedMovie, movie),
-        frame1Hint: unlockHint ? movie.frame1_hint : undefined,
+        frame1Hint: unlockHint ? firstHint : undefined,
         frame2Url: frame2Proxy,
         frame2ClearUrl: frame2Clear,
-        frame2Hint: unlockFrame2 ? movie.frame2_hint : undefined,
+        frame2Hint: unlockFrame2 ? bonusHint : undefined,
         answer: finished ? { id: movie.id, title: movie.title, year: movie.year, mediaType: movie.media_type, phase: movie.phase } : undefined,
       },
     );
@@ -852,7 +895,7 @@ const RELEASE_FRONTEND_BASE = 'https://raw.githubusercontent.com/nodeparadoxs/ma
 // Must match <meta name="arcade-build"> in index.html. If the deployed
 // ASSETS bundle is from an older build (worker-only deploy), the SPA shell
 // is served from the committed release/ copy on GitHub instead.
-const FRONTEND_BUILD = '2026-12-29-live-gauntlet-2';
+const FRONTEND_BUILD = '2026-12-30-incursion-frame-variety1';
 
 async function serveReleasedFrontend(request: Request, path: string): Promise<Response | null> {
   // Fallback only: the caller tries the deployed ASSETS bundle first. This
@@ -867,6 +910,9 @@ async function serveReleasedFrontend(request: Request, path: string): Promise<Re
   } else if (/^\/assets\/[A-Za-z0-9._-]+\.css$/.test(path)) {
     sourcePath = path;
     contentType = 'text/css; charset=utf-8';
+  } else if (/^\/incursion\/(atlas|dome|tower)\.(webp|png)$/.test(path)) {
+    sourcePath = path;
+    contentType = path.endsWith('.webp') ? 'image/webp' : 'image/png';
   } else if (!path.startsWith('/assets/') && !path.includes('.')) {
     sourcePath = '/index.html';
   }
@@ -910,7 +956,7 @@ export default {
       // Real sitemap.xml (was returning the SPA shell)
       if (path === '/sitemap.xml') {
         const games = ['frame', 'blur', 'boxoffice', 'trivia', 'quote', 'connections', 'timeline'];
-        const urls: string[] = ['/', '/archive', '/unlimited', '/bonus'];
+        const urls: string[] = ['/', '/archive', '/unlimited', '/bonus', '/gauntlet', '/incursion'];
         for (const g of games) urls.push(`/daily/${g}`, `/unlimited/${g}`);
         for (const b of ['whosaid', 'emoji', 'casting']) urls.push(`/bonus/${b}`);
         const today = maxAllowedDate();
@@ -925,7 +971,7 @@ export default {
       // Unknown file-like paths and unknown top-level routes must not silently
       // serve the home page (e.g. /sitemap.xml, /past, /history).
       if (!path.startsWith('/api/') && !path.startsWith('/assets/')) {
-        const known = path === '/' || /^\/(daily|unlimited|bonus|archive|admin|gauntlet)(\/|$)/.test(path);
+        const known = path === '/' || /^\/(daily|unlimited|bonus|archive|admin|incursion|gauntlet)(\/|$)/.test(path);
         if (!known) {
           const isFile = /\.[a-z0-9]+$/i.test(path);
           return new Response(
@@ -941,7 +987,7 @@ export default {
         const assetType = assetRes.headers.get('Content-Type') || '';
         // SPA fallback returns index.html for missing hashed assets; in that
         // case (worker-only deploy) fall back to the GitHub release/ copy.
-        const assetMiss = path.startsWith('/assets/') && assetType.includes('text/html');
+        const assetMiss = (path.startsWith('/assets/') || /^\/incursion\/[^/]+\.[a-z0-9]+$/i.test(path)) && assetType.includes('text/html');
         if (assetRes.ok && !assetMiss) {
           if (assetType.includes('text/html')) {
             const html = await assetRes.clone().text();
@@ -954,9 +1000,25 @@ export default {
         }
         const released = await serveReleasedFrontend(request, path);
         if (released) return withSecurityHeaders(released);
+        if (assetMiss) return new Response('Asset not found', { status:404, headers:SECURITY_HEADERS });
         return withSecurityHeaders(assetRes);
       }
 
+      if (path === '/api/incursion') {
+        if (method !== 'POST') return err('Method not allowed', 405, undefined, { Allow: 'POST' });
+        const origin = request.headers.get('Origin');
+        if (origin !== url.origin) return err('Cross-origin request', 403);
+        // One atomic increment for co-op polling. Allow a full 16-agent room
+        // behind one NAT; room creation has separate limits in its handler.
+        const now = Math.floor(Date.now()/1000), cutoff = now - 60;
+        const rate = await env.DB.prepare(`INSERT INTO rate_limits(key,window_start,count) VALUES(?,?,1)
+          ON CONFLICT(key) DO UPDATE SET
+            count=CASE WHEN window_start<=? THEN 1 ELSE count+1 END,
+            window_start=CASE WHEN window_start<=? THEN excluded.window_start ELSE window_start END
+          WHERE window_start<=? OR count<600 RETURNING count`).bind('incursion:'+ip,now,cutoff,cutoff,cutoff).first<{count:number}>();
+        if (!rate) return err('Slow down and retry shortly', 429, undefined, {'Retry-After':'60'});
+        return withSecurityHeaders(await incursion(request, env, async (source,blur,brightness) => issueImageUrl(env, await getSigningSecret(env), source, blur ? 'blur' : frameVariant(brightness)), ip));
+      }
       if (path.startsWith('/api/gauntlet/')) {
         if (method === 'POST' && path.endsWith('/join')) {
           const rl = await checkRateLimit(env, 'live_join', ip, 20, 60);
@@ -1270,11 +1332,13 @@ export default {
         const rawExclude = url.searchParams.get('exclude') || '';
         const secret = await getSigningSecret(env);
         let excludeId = '';
+        let previousFrame: RoundState | null = null;
         let excludePairs = new Set<string>();
         if (rawExclude) {
           const decoded = await openState(secret, rawExclude);
           if (decoded && decoded.game === game) {
             if (typeof decoded.id === 'string') excludeId = decoded.id;
+            if (game === 'frame' && decoded.mode === 'unlimited') previousFrame = decoded;
             for (const [a, b] of decoded.pairs || []) excludePairs.add([a, b].sort().join('|'));
           }
         }
@@ -1287,20 +1351,40 @@ export default {
         const notIn = (ids: string[]) => ids.length ? `AND id NOT IN (${ids.map(() => '?').join(',')})` : '';
 
         if (game === 'frame') {
-          // Prefer frames without the title character (Frame 1 clean, Frame 2
-          // clean weighted higher) and readable brightness; never today's Daily.
-          const row = await env.DB.prepare(
-            `SELECT * FROM content_movies WHERE active = 1 AND id != ? AND id != ?
-               AND COALESCE(frame1_contains_title_character, 0) = 0
-             ORDER BY (CASE WHEN COALESCE(frame2_contains_title_character, 1) = 0 THEN 1.0 ELSE 0.35 END)
-                      * (ABS(RANDOM()) / 9223372036854775807.0) DESC LIMIT 1`
-          ).bind(excludeId, sched?.frame_movie_id || '').first<any>();
-          if (!row) return err('No movies available', 404);
-          const [stateToken, frame1Proxy] = await Promise.all([
-            sealState(secret, { v: 1, mode: 'unlimited', game, id: row.id, n: randomId(), wrong: 0, guessed: [] }),
-            issueImageUrl(env, secret, row.frame1_url, frameVariant(row.frame1_brightness)),
+          // A weighted maximum heavily favored the few titles with two
+          // clean frames, locking most of the catalog out of normal play.
+          // Shuffle *titles* uniformly. Seal a compact deck seed, pool
+          // fingerprint and cursor so no title repeats until the deck is spent.
+          // Today's scheduled title always stays out of Unlimited.
+          const [{ results }, extras] = await Promise.all([
+            env.DB.prepare(`SELECT * FROM content_movies WHERE active=1 AND id != ? ORDER BY id ASC`)
+              .bind(sched?.frame_movie_id || '').all<any>(),
+            extraScenes(env),
           ]);
-          return json({ puzzleId: stateToken, stateToken, frame1Url: frame1Proxy, maxGuesses: FRAME_MAX_GUESSES, bonusAfterWrong: FRAME_BONUS_AFTER });
+          const rows = (results || []).map(row=>({row,scenes:scenesFor(row,extras)}))
+            .filter(entry=>entry.scenes.length >= 2 && entry.scenes.some(scene=>!scene.crop));
+          if (!rows.length) return err('No movies available', 404);
+          const pool = (await sha256Hex(JSON.stringify(rows.map(entry=>entry.row.id)))).slice(0,24);
+          const prior = previousFrame?.frameDeck;
+          const continuing = prior && prior.pool === pool && Number.isInteger(prior.index) && prior.index >= 0 && prior.index + 1 < rows.length;
+          const frameDeck: FrameDeck = continuing
+            ? { ...prior, index: prior.index+1 }
+            : {seed:randomId(),pool,index:0,cycle:prior ? (prior.cycle+1)%10000 : 0,avoid:previousFrame?.id,sceneSeed:prior?.sceneSeed || prior?.seed || randomId()};
+          const order = seededShuffle(rows,frameDeck.seed);
+          if (order.length>1 && order[0].row.id===frameDeck.avoid) [order[0],order[1]]=[order[1],order[0]];
+          const {row,scenes} = order[frameDeck.index];
+          const sceneSeed = (frameDeck.sceneSeed || frameDeck.seed)+':'+row.id;
+          const clean = seededShuffle(scenes.filter(scene=>!scene.crop),sceneSeed);
+          const shift = frameDeck.cycle%clean.length;
+          const rotatedClean = [...clean.slice(shift),...clean.slice(0,shift)];
+          // Use distinct clean scenes before softer hero crops. Up to four
+          // clues: starting frame, then unlocks after 2, 4 and 6 wrong guesses.
+          const selected = [...rotatedClean,...seededShuffle(scenes.filter(scene=>scene.crop),sceneSeed)].slice(0,4);
+          const [stateToken,frame1Proxy] = await Promise.all([
+            sealState(secret,{v:1,mode:'unlimited',game,id:row.id,n:randomId(),wrong:0,guessed:[],frameDeck,frameScenes:selected.map(scene=>scene.id)}),
+            issueImageUrl(env,secret,selected[0].url,frameVariant(selected[0].brightness)),
+          ]);
+          return json({puzzleId:stateToken,stateToken,frame1Url:frame1Proxy,maxGuesses:FRAME_MAX_GUESSES,bonusAfterWrong:2,framePoolSize:rows.length,framePoolPosition:frameDeck.index+1,frameCount:selected.length});
         }
         if (game === 'blur') {
           const row = await env.DB.prepare(

@@ -22,7 +22,7 @@ import { api } from './lib/api';
 import {
   getLocalToday, loadStreaks, saveStreaks, recordLocalStreak, recordGuessDist,
   loadDailySummary, saveDailySummary, loadDailyState, normalizeStreak, prevDate,
-  dayNumberForDate, recordOverallGauntlet,
+  dayNumberForDate, recordOverallGauntlet, loadFrameRound, saveFrameRound,
 } from './lib/storage';
 import type {
   GameKey, BonusKey, CatalogMovie, CatalogCharacter, DailyPayload, PublicUser, StreakEntry, DailyResultsSummary,
@@ -42,6 +42,7 @@ import { BonusGame, BONUS_META } from './games/BonusGames';
 import { AdminPage } from './pages/AdminPage';
 
 import { LiveGauntlet } from './live/LiveGauntlet';
+import { useGauntletPresence } from './live/useGauntletPresence';
 import { MultiversePlanet } from './components/MultiversePlanet';
 
 type Route = 'live' | 'daily' | 'unlimited' | 'bonus' | 'archive' | 'admin';
@@ -116,18 +117,12 @@ export default function App() {
   const [showAccountMenu, setShowAccountMenu] = useState(false);
   const [unlimitedTally, setUnlimitedTally] = useState<Record<string, { played: number; won: number }>>({});
   const unlimitedCache = useRef<Record<string, any>>({});
+  const unlimitedLoadId = useRef(0);
   const unlimitedCounted = useRef<Set<string>>(new Set());
   const [showAuth, setShowAuth] = useState(false);
   const [showStreaks, setShowStreaks] = useState(false);
-  const [waiting, setWaiting] = useState(0);
+  const waiting = useGauntletPresence(route !== 'live' && route !== 'admin');
   const [reload, setReload] = useState(0);
-  useEffect(() => {
-    if (route === 'live' || route === 'admin') return;
-    let active = true;
-    const update = () => { if (!document.hidden) api<{waiting:number}>('/api/gauntlet/presence').then(r => { if(active) setWaiting(r.waiting); }).catch(() => {}); };
-    update(); const id=setInterval(update, 10000);
-    return () => { active=false; clearInterval(id); };
-  }, [route]);
 
   // True only while the player is viewing the day that was "today" when they
   // arrived; opening yesterday from the archive must not bounce to today.
@@ -272,20 +267,27 @@ export default function App() {
   }, [dateStr, route, reload]);
 
   const loadUnlimited = useCallback(async (game: GameKey, exclude?: string, force = false) => {
-    if (!force && unlimitedCache.current[game]) {
-      setUnlimitedData(unlimitedCache.current[game]);
+    const requestId = ++unlimitedLoadId.current;
+    const today = getLocalToday();
+    const cached = unlimitedCache.current[game] || (game === 'frame' ? loadFrameRound() : null);
+    setLoadErr('');
+    if (!force && cached && (game !== 'frame' || cached.frameDate === today)) {
+      unlimitedCache.current[game] = cached;
+      setUnlimitedData(cached);
       return;
     }
     setUnlimitedData(null);
-    setLoadErr('');
     try {
-      const q = exclude ? `&exclude=${encodeURIComponent(exclude)}` : '';
-      const data = await api<any>(`/api/unlimited/new?game=${game}&date=${getLocalToday()}${q}`);
-      const entry = { game, ...data };
+      const previous = exclude || cached?.stateToken || cached?.puzzleId;
+      const q = previous ? `&exclude=${encodeURIComponent(previous)}` : '';
+      const data = await api<any>(`/api/unlimited/new?game=${game}&date=${today}${q}`);
+      if (requestId !== unlimitedLoadId.current) return;
+      const entry = { game, ...data, ...(game === 'frame' ? { frameDate: today } : {}) };
       unlimitedCache.current[game] = entry;
+      if (game === 'frame') saveFrameRound(entry);
       setUnlimitedData(entry);
     } catch (e: any) {
-      setLoadErr(e.message || 'Could not load unlimited puzzle.');
+      if (requestId === unlimitedLoadId.current) setLoadErr(e.message || 'Could not load unlimited puzzle.');
     }
   }, []);
 
@@ -306,7 +308,8 @@ export default function App() {
 
   useEffect(() => {
     if (route === 'unlimited') loadUnlimited(activeGame);
-  }, [route, activeGame, loadUnlimited]);
+    return () => { unlimitedLoadId.current++; };
+  }, [route, activeGame, dateStr, loadUnlimited]);
 
   const selectGame = useCallback((target: GameKey, shouldScroll = false) => {
     const curIdx = GAME_META.findIndex((g) => g.key === activeGame);
@@ -475,6 +478,7 @@ export default function App() {
             <button type="button" className={`nav-tab ${route === 'unlimited' ? 'active' : ''}`} onClick={() => navigate('unlimited')}>
               <InfinityNavIcon size={15} /> Unlimited
             </button>
+            <a className="nav-tab incursion-nav" href="/incursion">Incursion</a>
             <button type="button" className={`nav-tab live-nav ${route === 'live' ? 'active' : ''}`} onClick={() => navigate('live')}>⚡ Live {waiting>0&&route!=='live'?<span className="live-nav-count">{waiting}</span>:null}</button>
             <button type="button" className={`nav-tab ${route === 'bonus' ? 'active' : ''}`} onClick={() => navigate('bonus')}>
               <SparklesIcon size={14} /> Bonus
@@ -809,7 +813,7 @@ export default function App() {
                 ) : (
                   <>
                     {activeGame === 'frame' && (
-                      <FrameGame mode="unlimited" dateStr={dateStr} movies={movies} initialData={unlimitedData}
+                      <FrameGame key={unlimitedData.stateToken} mode="unlimited" dateStr={dateStr} movies={movies} initialData={unlimitedData}
                         onNewRound={() => newUnlimitedRound('frame')}
                         onComplete={(r) => recordUnlimitedResult('frame', r.status === 'won')} />
                     )}
