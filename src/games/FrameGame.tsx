@@ -3,6 +3,7 @@ import { FrameIcon, LockIcon, UnlockIcon, ResetIcon, SparklesIcon, CopyIcon, Che
 import { NextGameButton } from '../components/GameFlow';
 import { AutocompleteInput, type AcOption } from '../components/AutocompleteInput';
 import { api } from '../lib/api';
+import { inspectFrameImage } from '../lib/frameQuality';
 import type { CatalogMovie, MovieFeedback } from '../lib/types';
 import { loadDailyState, saveDailyState, buildGameShareText, confirmDiscardRound, loadUnlimitedState, saveUnlimitedState } from '../lib/storage';
 
@@ -60,6 +61,8 @@ export function FrameGame({ mode, dateStr, dayNumber = 1, movies, initialData, r
   const [busy, setBusy] = useState(false);
   const [imgErr, setImgErr] = useState(false);
   const [imageRetry, setImageRetry] = useState(0);
+  const [visual, setVisual] = useState<{key:string;status:'loading'|'ready'|'blank'|'error'|'timeout'}>({key:'',status:'loading'});
+  const [brighten, setBrighten] = useState(false);
   const [errMsg, setErrMsg] = useState('');
   const [unlockedToast, setUnlockedToast] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -156,6 +159,19 @@ export function FrameGame({ mode, dateStr, dayNumber = 1, movies, initialData, r
     : activeFrame === 2 && hasFrame2
       ? (state.status !== 'playing' && state.frame2ClearUrl ? state.frame2ClearUrl : state.frame2Url || state.frame2ClearUrl)
       : initialData.frame1Url;
+  const imageKey = currentUrl + ':' + imageRetry;
+  const visualStatus = visual.key === imageKey ? visual.status : 'loading';
+  const unlimited = mode === 'unlimited';
+  const visualUnavailable = unlimited && (visualStatus === 'blank' || visualStatus === 'error' || visualStatus === 'timeout');
+  useEffect(() => {
+    if (!unlimited || visualStatus !== 'loading') return;
+    const timer = window.setTimeout(() => setVisual(prev => prev.key === imageKey && prev.status !== 'loading' ? prev : {key:imageKey,status:'timeout'}), 12000);
+    return () => window.clearTimeout(timer);
+  }, [unlimited, imageKey, visualStatus]);
+  useEffect(() => { setBrighten(false); }, [imageKey]);
+  const retryImage = () => {
+    setImgErr(false);setVisual({key:'',status:'loading'});setImageRetry(n=>n+1);
+  };
   const currentHint = activeFrame===1 ? state.frame1Hint : multiFrame ? activeClue?.hint : state.frame2Hint;
   const unlockAt = (frame:number) => multiFrame ? (frame-1)*2 : bonusAfter;
 
@@ -191,7 +207,7 @@ export function FrameGame({ mode, dateStr, dayNumber = 1, movies, initialData, r
           return <button key={frame} type="button" className={`frame-tab ${activeFrame===frame?'active':''} ${unlocked?'':'locked'}`}
             aria-pressed={activeFrame===frame} disabled={!unlocked}
             aria-label={unlocked?`Frame ${frame}`:`Frame ${frame}, unlocks after ${remaining} more wrong guesses`}
-            onClick={()=>{setActiveFrame(frame);setImgErr(false);setImageRetry(0);setUnlockedToast(false)}}>
+            onClick={()=>{if(frame===activeFrame)return;setActiveFrame(frame);setImgErr(false);setVisual({key:'',status:'loading'});setImageRetry(0);setUnlockedToast(false)}}>
             {frame>1 && (unlocked?<UnlockIcon size={12}/>:<LockIcon size={12}/>)}
             <span>Frame {frame}</span>{!unlocked && <small>{multiFrame?`${remaining} miss${remaining===1?'':'es'}`:`(${remaining} wrong until unlock)`}</small>}
           </button>;
@@ -204,24 +220,33 @@ export function FrameGame({ mode, dateStr, dayNumber = 1, movies, initialData, r
         </div>
       )}
 
-      <div className="media-frame landscape">
-        {!imgErr ? (
-          <img
-            key={`${currentUrl}:${imageRetry}`}
-            src={imageRetry ? `${currentUrl}?retry=${imageRetry}` : currentUrl}
-            alt="Obscure Marvel movie or show frame"
-            onError={() => setImgErr(true)}
-          />
+      <div className={`media-frame landscape${unlimited?' unlimited-frame':''}`}>
+        {!imgErr && !visualUnavailable ? (
+          <>
+            <img
+              key={imageKey}
+              src={imageRetry ? `${currentUrl}?retry=${imageRetry}` : currentUrl}
+              alt="Obscure Marvel movie or show frame"
+              className={unlimited ? (visualStatus === 'loading' ? 'frame-awaiting' : brighten ? 'frame-brightened' : '') : undefined}
+              onLoad={e => { if (unlimited) setVisual({key:imageKey,status:inspectFrameImage(e.currentTarget)}); }}
+              onError={() => { setImgErr(true); if (unlimited) setVisual({key:imageKey,status:'error'}); }}
+            />
+            {unlimited && visualStatus === 'loading' && <div className="frame-loading" role="status"><div className="frame-spinner"/><b>Loading scene…</b><small>Preparing the visual clue</small><button className="btn btn-ghost btn-sm" type="button" disabled={busy} onClick={() => onNewRound?.()}>Skip frame</button></div>}
+          </>
         ) : (
           <div className="frame-image-fallback" role="status">
-            <p>Image couldn&apos;t load right now.{currentHint ? ` Clue: ${currentHint}` : ''}</p>
+            <p>{visualStatus === 'blank' ? 'This scene is blank or too dark to play.' : visualStatus === 'timeout' ? 'The scene is taking too long to load.' : 'Image couldn’t load right now.'}{currentHint ? ` Clue: ${currentHint}` : ''}</p>
             <div>
-              <button className="btn btn-ghost btn-sm" type="button" onClick={() => { setImageRetry(n => n + 1); setImgErr(false); }}>Retry image</button>
-              {mode === 'unlimited' && <button className="btn btn-ghost btn-sm" type="button" disabled={busy} onClick={() => onNewRound?.()}>Skip frame</button>}
+              <button className="btn btn-ghost btn-sm" type="button" onClick={retryImage}>Retry image</button>
+              {unlimited && <button className="btn btn-ghost btn-sm" type="button" disabled={busy} onClick={() => onNewRound?.()}>Skip frame</button>}
             </div>
           </div>
         )}
       </div>
+      {unlimited && visualStatus === 'ready' && !imgErr && <div className="frame-quality-actions">
+        <button type="button" className="btn btn-ghost btn-sm" aria-pressed={brighten} onClick={()=>setBrighten(v=>!v)}>{brighten?'Original brightness':'Brighten scene'}</button>
+        <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => onNewRound?.()}>Skip unclear scene</button>
+      </div>}
 
       <div className="guess-dots" aria-label="Guess tracker">
         {Array.from({ length: maxGuesses }).map((_, i) => {
@@ -254,7 +279,7 @@ export function FrameGame({ mode, dateStr, dayNumber = 1, movies, initialData, r
         <AutocompleteInput
           options={options}
           placeholder="Type a movie or show…"
-          disabled={busy}
+          disabled={busy || unlimited && visualStatus !== 'ready'}
           onSelect={handleGuess}
           noun="movie or show"
           buttonLabel={busy ? '…' : `Guess ${state.guesses.length + 1}/${maxGuesses}`}

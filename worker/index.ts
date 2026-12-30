@@ -621,7 +621,7 @@ async function handleGuess(env: Env, secret: string, mode: 'daily' | 'unlimited'
     const finished = correct || nextWrong >= FRAME_MAX_GUESSES;
     const unlockHint = nextWrong >= 3 || finished;
     if (mode === 'unlimited' && state.frameScenes?.length) {
-      const sceneMap = new Map(scenesFor(movie, await extraScenes(env, movie.id)).map(scene=>[scene.id,scene]));
+      const sceneMap = new Map(scenesFor(movie, await extraScenes(env, movie.id), true).map(scene=>[scene.id,scene]));
       const scenes = state.frameScenes.map(id => sceneMap.get(id));
       if (scenes.some(scene => !scene)) return err('This frame set changed. Start a new frame to continue.', 409);
       const ordered = scenes as FrameScene[];
@@ -895,7 +895,7 @@ const RELEASE_FRONTEND_BASE = 'https://raw.githubusercontent.com/nodeparadoxs/ma
 // Must match <meta name="arcade-build"> in index.html. If the deployed
 // ASSETS bundle is from an older build (worker-only deploy), the SPA shell
 // is served from the committed release/ copy on GitHub instead.
-const FRONTEND_BUILD = '2026-12-30-incursion-frame-variety1';
+const FRONTEND_BUILD = '2026-12-30-frame-quality1';
 
 async function serveReleasedFrontend(request: Request, path: string): Promise<Response | null> {
   // Fallback only: the caller tries the deployed ASSETS bundle first. This
