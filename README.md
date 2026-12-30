@@ -19,7 +19,7 @@ Unofficial fan project; not affiliated with Marvel Studios or Disney.
 
 ## Rules that matter
 - **Gauntlet day:** played once all 7 Daily games are finished; **won at 4+ game wins**. The overall day streak counts consecutive Gauntlet-win days. Per-game streaks count consecutive days winning that game.
-- **Unlimited** is endless practice and never serves today's Daily puzzle; **Bonus** and **Archive** days never change streaks.
+- **Unlimited** is endless practice and never serves today's Daily puzzle; **Bonus** and **Archive** days never change streaks. Unlimited Frame Guess uses a full-title shuffled deck with no repeat until the eligible pool is used, rotating the first scene between cycles. New scenes unlock after 2, 4 and 6 wrong guesses where available (2–4 scenes per title). Daily still unlocks its original Frame 2 after 5 misses. The current Unlimited Frame round and deck persist on refresh in the same tab.
 - **Archive:** every past day since Day #1 (2026-12-24) at `/archive`, each game deep-linkable (`/daily/frame`, `/unlimited/boxoffice`, `/bonus/emoji`, `/archive/2026-12-27/trivia`).
 - **Accounts** are username + password only (no email — forgotten passwords cannot be reset) and sync streaks across devices.
 - **Brag Box** sits below the games, collapsed and spoiler-hidden by default; posting a brag always shows a preview/confirmation first.
@@ -27,7 +27,7 @@ Unofficial fan project; not affiliated with Marvel Studios or Disney.
 - **Image curation:** Frame 1 frames are audited for title-character giveaways and brightness (dark frames are served brightness-lifted; Frame 2 is side-cropped/softened in play). Flags live on `content_movies` and show in Admin.
 
 ## Content
-- 739 pre-generated days (2026-12-24 → 2028-12-31), 57 movies/shows, 99 characters (48 in the Blurry pool + 51 guess-only with aliases like Wanda/Tony/Rhodey/Bucky/Kang), 127 trivia, 60 quotes, 24 Connections boards, 24 timelines, 41 Box Office films with curated worldwide grosses.
+- 739 pre-generated days (2026-12-24 → 2028-12-31), 57 movies/shows, 99 characters (48 in the Blurry pool + 51 guess-only with aliases like Wanda/Tony/Rhodey/Bucky/Kang), 127 trivia, 60 quotes, 24 Connections boards, 24 timelines, 41 Box Office films with curated worldwide grosses. Unlimited Scene Guess adds 51 vetted, linked scene stills across 26 titles, with source-page provenance in migration 0007.
 
 ## Local development
 ```bash
@@ -42,9 +42,7 @@ npm run dev:local          # serve Worker + dist/ at http://localhost:8787 (in-m
 ## Deploy notes
 - Apply D1 migrations **before** deploying the matching Worker build
   (`migrations/0004_fix_pass.sql` adds aliases, blur-pool, frame curation, and image-variant columns that the Worker reads).
-- The Worker serves the committed frontend from `release/` (see `serveReleasedFrontend` in
-  `worker/index.ts`): after `npm run build`, copy `dist/` into `release/` and update the two
-  hashed asset filenames in `worker/index.ts` before pushing/deploying.
+- Deploy the Worker with all `dist/` static assets. The Worker fallback uses committed `release/` assets; after `npm run build` copy `dist/` into `release/`, and keep the build marker in `index.html` and `worker/index.ts` in sync. The additive `0007_unlimited_frame_scenes.sql` migration adds the new frame clues without editing Daily content or schedule.
 - Preserve existing bindings/routes exactly (`wrangler.jsonc`: `DB` D1, `ASSETS` static assets).
 
 ## Live Gauntlet Mode
@@ -54,3 +52,13 @@ Open `/gauntlet` from the Live navigation tab. The site-wide invite shows actual
 Ten questions use the same content_trivia pool and 3 easy / 3 medium / 3 hard / 1 deep mix. Adjacent UTC Daily dates are excluded. Answers are shuffled, single-choice, server-locked, and count for one point. A 14-second answer deadline or all players locking begins a synchronized two-second countdown, then a five-second reveal. After the match, players can review all ten answers and explanations. Room feed supports preset reactions without giving away answers. Standings are match-only and ties share rank. Daily progress/streaks are unaffected.
 
 Before releasing, apply `migrations/0005_live_gauntlet.sql` to the target D1 database. It adds one isolated arena-state row; compare-and-swap updates protect matchmaking and answer locking. Completed matches expire after five minutes; inactive queue seats expire and there are at most 16 rooms. The original puzzle tables and bindings are unchanged. Run `npm test` for concurrent matchmaking, scoring, deadline, fallback, request isolation and existing puzzle checks.
+
+## Incursion
+
+Run `npm ci`, `npm run build`, then `npm run dev:local`. Visit
+`http://localhost:8787/incursion`. Use Invite to join from another browser
+profile. Tabs in the same profile share a vote. The first agent hosts and
+locks each result. Tied votes stay open. Finish above 50% to win.
+
+For production, apply `migrations/0006_incursion.sql` to D1 and deploy
+the Worker together with the built dist assets. Rooms expire after two hours and are purged on new room creation. Anyone with the link can join and read the room chat. If the host disconnects, an active agent can take over. Creation, membership and chat rate are bounded; no Daily streaks are changed. Incursion frame questions also draw from the expanded clean scene pool.

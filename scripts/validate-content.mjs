@@ -72,6 +72,12 @@ const f2Clean = movies.filter((m) => m.frame2_contains_title_character === 0);
 const darkF1 = movies.filter((m) => m.frame1_brightness < 38);
 console.log(`  frame audit: Frame 1 title-hero ${f1Hero.length}/${movies.length} (${f1Hero.map((m) => m.id).join(', ')}); Frame 2 clean ${f2Clean.length}/${movies.length}; dark Frame 1 (brightness-lifted) ${darkF1.length}`);
 
+// Extra Unlimited scene integrity: no duplicate base images or mismatched title references.
+const extraFrames=db.prepare('SELECT * FROM content_frame_scenes WHERE active=1').all();
+const baseUrls=new Set(movies.flatMap(m=>[m.frame1_url,m.frame2_url]));
+const movieIds=new Set(movies.map(m=>m.id));
+check(`unlimited scenes: ${extraFrames.length} verified extra clues across ${new Set(extraFrames.map(e=>e.movie_id)).size} titles`,
+  extraFrames.length>=51&&new Set(extraFrames.map(e=>e.image_url)).size===extraFrames.length&&extraFrames.every(e=>movieIds.has(e.movie_id)&&!baseUrls.has(e.image_url)&&/^https:\/\//.test(e.image_url)&&/^https:\/\//.test(e.source_page)&&e.hint.length>0&&e.brightness>=0&&e.brightness<=255));
 // Schedule integrity
 const sched = db.prepare('SELECT * FROM daily_schedule ORDER BY puzzle_date').all();
 check(`schedule: ${sched.length} days`, sched.length === 739 && sched[0].puzzle_date === '2026-12-24' && sched[sched.length - 1].puzzle_date === '2028-12-31');

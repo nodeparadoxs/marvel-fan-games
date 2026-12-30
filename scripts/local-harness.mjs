@@ -49,7 +49,7 @@ function d1Mock(db) {
   };
 }
 
-const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.txt': 'text/plain', '.xml': 'application/xml', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.ico': 'image/x-icon' };
+const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.txt': 'text/plain', '.xml': 'application/xml', '.svg': 'image/svg+xml', '.png': 'image/png', '.webp': 'image/webp', '.jpg': 'image/jpeg', '.ico': 'image/x-icon' };
 
 export function makeEnv(db = makeDb()) {
   return {
@@ -84,10 +84,10 @@ export async function loadWorker() {
   return mod.default;
 }
 
-export async function serve(port = 8787) {
+export async function serve(port = 8787, db = makeDb()) {
   installCacheStub();
   const worker = await loadWorker();
-  const env = makeEnv();
+  const env = makeEnv(db);
   const server = http.createServer(async (req, res) => {
     const chunks = [];
     for await (const c of req) chunks.push(c);

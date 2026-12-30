@@ -229,3 +229,25 @@ export function saveUnlimitedState(game: string, roundKey: string, state: unknow
   if (!roundKey) return;
   try { sessionStorage.setItem(`assemble_unlimited_${game}`, JSON.stringify({ roundKey, state })); } catch {}
 }
+
+/** Keep the current Unlimited Frame deck/round in this tab through a refresh. */
+export interface FrameRoundEntry {
+  game: 'frame'; frameDate: string; stateToken: string; puzzleId: string;
+  frame1Url: string; maxGuesses: number; bonusAfterWrong: number;
+  framePoolSize: number; framePoolPosition: number; frameCount?: number;
+}
+const FRAME_ROUND_KEY = 'assemble_unlimited_frame_round_v1';
+export function loadFrameRound(): FrameRoundEntry | null {
+  try {
+    const r = JSON.parse(sessionStorage.getItem(FRAME_ROUND_KEY) || 'null');
+    if (r?.game !== 'frame' || typeof r.frameDate !== 'string' ||
+      typeof r.stateToken !== 'string' || !r.stateToken || r.stateToken.length > 4096 ||
+      typeof r.frame1Url !== 'string' || !/^\/api\/img\/[a-f0-9]{16,48}$/.test(r.frame1Url) ||
+      !Number.isInteger(r.framePoolSize) || r.framePoolSize < 1 ||
+      !Number.isInteger(r.framePoolPosition) || r.framePoolPosition < 1 || r.framePoolPosition > r.framePoolSize) return null;
+    return r;
+  } catch { return null; }
+}
+export function saveFrameRound(round: FrameRoundEntry) {
+  try { sessionStorage.setItem(FRAME_ROUND_KEY, JSON.stringify(round)); } catch {}
+}

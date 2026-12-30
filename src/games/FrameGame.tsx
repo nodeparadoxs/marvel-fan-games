@@ -8,6 +8,8 @@ import { loadDailyState, saveDailyState, buildGameShareText, confirmDiscardRound
 
 interface GuessItem { id: string; title: string; correct: boolean; feedback?: MovieFeedback; }
 
+interface FrameClue { url: string; hint?: string; clearUrl?: string }
+
 interface FrameState {
   guesses: GuessItem[];
   status: 'playing' | 'won' | 'lost';
@@ -15,6 +17,7 @@ interface FrameState {
   frame2Url?: string;
   frame2ClearUrl?: string;
   frame2Hint?: string;
+  frameClues?: FrameClue[];
   answer?: { id: string; title: string; year: number; mediaType: string; phase: string };
   stateToken?: string;
 }
@@ -24,7 +27,7 @@ interface Props {
   dateStr: string;
   dayNumber?: number;
   movies: CatalogMovie[];
-  initialData: { frame1Url: string; maxGuesses: number; bonusAfterWrong: number; puzzleId?: string; stateToken?: string };
+  initialData: { frame1Url: string; maxGuesses: number; bonusAfterWrong: number; puzzleId?: string; stateToken?: string; framePoolSize?: number; framePoolPosition?: number; frameCount?: number };
   restoredState?: FrameState | null;
   onComplete?: (res: { status: 'won' | 'lost'; guesses: number; max: number }, state: FrameState) => void;
   onNewRound?: () => void;
@@ -38,6 +41,8 @@ export function FrameGame({ mode, dateStr, dayNumber = 1, movies, initialData, r
   const maxGuesses = initialData.maxGuesses || 7;
   const bonusAfter = initialData.bonusAfterWrong || 5;
   const roundKey = initialData.stateToken || initialData.puzzleId || '';
+  const multiFrame = mode === 'unlimited' && Number.isInteger(initialData.frameCount) && (initialData.frameCount || 0)>1;
+  const frameCount = multiFrame ? Math.min(4, initialData.frameCount || 2) : 2;
 
   const getInitial = (): FrameState => {
     if (mode === 'daily') {
@@ -51,9 +56,10 @@ export function FrameGame({ mode, dateStr, dayNumber = 1, movies, initialData, r
   };
 
   const [state, setState] = useState<FrameState>(getInitial);
-  const [activeFrame, setActiveFrame] = useState<1 | 2>(1);
+  const [activeFrame, setActiveFrame] = useState<number>(1);
   const [busy, setBusy] = useState(false);
   const [imgErr, setImgErr] = useState(false);
+  const [imageRetry, setImageRetry] = useState(0);
   const [errMsg, setErrMsg] = useState('');
   const [unlockedToast, setUnlockedToast] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -62,16 +68,17 @@ export function FrameGame({ mode, dateStr, dayNumber = 1, movies, initialData, r
     setState(getInitial());
     setActiveFrame(1);
     setImgErr(false);
+    setImageRetry(0);
     setErrMsg('');
     setUnlockedToast(false);
     setCopied(false);
-  }, [mode, dateStr, initialData.frame1Url, restoredState?.status]);
+  }, [mode, dateStr, initialData.frame1Url, roundKey, restoredState?.status]);
 
   useEffect(() => { if (mode === 'unlimited') saveUnlimitedState('frame', roundKey, state); }, [mode, roundKey, state]);
 
   const wrongCount = state.guesses.filter((g) => !g.correct).length;
   const hasFrame2 = Boolean(state.frame2Url || state.frame2ClearUrl);
-  const wrongLeftForFrame2 = Math.max(0, bonusAfter - wrongCount);
+  const availableFrames = multiFrame ? 1 + (state.frameClues?.length || 0) : hasFrame2 ? 2 : 1;
   const usedIds = new Set(state.guesses.map((g) => g.id));
 
   const options: AcOption[] = movies
@@ -99,7 +106,9 @@ export function FrameGame({ mode, dateStr, dayNumber = 1, movies, initialData, r
         { id: opt.id, title: opt.label, correct: res.correct, feedback: res.feedback },
       ];
       const nextStatus: FrameState['status'] = res.correct ? 'won' : res.finished ? 'lost' : 'playing';
-      const newlyUnlocked = !state.frame2Url && Boolean(res.frame2Url);
+      const nextClues = Array.isArray(res.frameClues) ? res.frameClues as FrameClue[] : state.frameClues;
+      const nextAvailable = multiFrame ? 1 + (nextClues?.length || 0) : (res.frame2Url || res.frame2ClearUrl || hasFrame2) ? 2 : 1;
+      const newlyUnlocked = nextAvailable > availableFrames;
 
       const next: FrameState = {
         guesses: nextGuesses,
@@ -108,14 +117,16 @@ export function FrameGame({ mode, dateStr, dayNumber = 1, movies, initialData, r
         frame2Url: res.frame2Url || state.frame2Url,
         frame2ClearUrl: res.frame2ClearUrl || state.frame2ClearUrl,
         frame2Hint: res.frame2Hint || state.frame2Hint,
+        frameClues: nextClues,
         answer: res.answer || state.answer,
         stateToken: res.stateToken || state.stateToken,
       };
       setState(next);
       if (mode === 'daily') saveDailyState(dateStr, 'frame', next);
       if (newlyUnlocked && nextStatus === 'playing') {
-        setActiveFrame(2);
+        setActiveFrame(nextAvailable);
         setImgErr(false);
+        setImageRetry(0);
         setUnlockedToast(true);
       }
       if (nextStatus !== 'playing' && onComplete) {
@@ -137,11 +148,16 @@ export function FrameGame({ mode, dateStr, dayNumber = 1, movies, initialData, r
     } catch {}
   };
 
-  // During play Frame 2 is a server side-crop (no title-hero giveaway);
-  // the clear frame is only issued once the round finishes.
-  const currentUrl = activeFrame === 2 && hasFrame2
-    ? (state.status !== 'playing' && state.frame2ClearUrl ? state.frame2ClearUrl : state.frame2Url || state.frame2ClearUrl)
-    : initialData.frame1Url;
+  // Daily retains the original two-frame flow. Unlimited uses the sealed
+  // scene sequence, showing each new clue as soon as it unlocks.
+  const activeClue = multiFrame && activeFrame>1 ? state.frameClues?.[activeFrame-2] : undefined;
+  const currentUrl = activeClue
+    ? (state.status !== 'playing' && activeClue.clearUrl ? activeClue.clearUrl : activeClue.url)
+    : activeFrame === 2 && hasFrame2
+      ? (state.status !== 'playing' && state.frame2ClearUrl ? state.frame2ClearUrl : state.frame2Url || state.frame2ClearUrl)
+      : initialData.frame1Url;
+  const currentHint = activeFrame===1 ? state.frame1Hint : multiFrame ? activeClue?.hint : state.frame2Hint;
+  const unlockAt = (frame:number) => multiFrame ? (frame-1)*2 : bonusAfter;
 
   return (
     <div className="card game-card" style={{ '--game-accent': '#e62429', '--game-accent-soft': 'rgba(230, 36, 41, 0.16)' } as React.CSSProperties}>
@@ -151,52 +167,58 @@ export function FrameGame({ mode, dateStr, dayNumber = 1, movies, initialData, r
             <span className="game-title-icon"><FrameIcon size={22} accent="#e62429" /></span> Frame Guess
           </h2>
           <p className="game-desc">
-            Name the Marvel movie or Disney+ show from an obscure scene frame — locations and props, not the hero. <strong>3 wrong guesses</strong> unlocks a hint; <strong>5 wrong guesses</strong> unlocks Frame 2 (a side-crop clue; full frame reveals at the end).
+            Name the Marvel movie or show from an obscure scene.
+            {multiFrame ? <> <strong>Every 2 wrong guesses</strong> reveals another scene ({frameCount} total this round). Hints unlock after 3 misses.</> : <> <strong>3 wrong guesses</strong> unlocks a hint; <strong>5 wrong guesses</strong> unlocks Frame 2 (a side-crop clue; full frame reveals at the end).</>}
           </p>
+          {mode === 'unlimited' && initialData.framePoolSize && (
+            <div className="frame-pool-progress" aria-label="Frame shuffle progress">
+              <span>SHUFFLED POOL</span><b>{initialData.framePoolPosition || 1} / {initialData.framePoolSize} titles</b><small>No repeats until the pool resets</small>
+              <span className="frame-pool-track" aria-hidden="true"><i style={{ width: `${100 * (initialData.framePoolPosition || 1) / initialData.framePoolSize}%` }} /></span>
+            </div>
+          )}
         </div>
         {mode === 'unlimited' && (
-          <button className="btn btn-ghost btn-sm" type="button" onClick={() => { if (confirmDiscardRound(state.status === 'playing' && state.guesses.length > 0, 'Frame Guess round')) onNewRound?.(); }}>
+          <button className="btn btn-ghost btn-sm" type="button" disabled={busy} onClick={() => { if (confirmDiscardRound(state.status === 'playing' && state.guesses.length > 0, 'Frame Guess round')) onNewRound?.(); }}>
             <ResetIcon size={14} /> New Frame
           </button>
         )}
       </div>
 
-      <div className="frame-switcher">
-        <button
-          type="button"
-          className={`frame-tab ${activeFrame === 1 ? 'active' : ''}`}
-          onClick={() => { setActiveFrame(1); setImgErr(false); }}
-        >
-          Frame 1
-        </button>
-        <button
-          type="button"
-          className={`frame-tab ${activeFrame === 2 ? 'active' : ''} ${!hasFrame2 ? 'locked' : ''}`}
-          disabled={!hasFrame2}
-          onClick={() => { setActiveFrame(2); setImgErr(false); }}
-        >
-          {hasFrame2
-            ? <><UnlockIcon size={13} style={{ verticalAlign: -2, marginRight: 4 }} />{state.status !== 'playing' ? 'Frame 2 (reveal)' : 'Frame 2'}</>
-            : <><LockIcon size={13} style={{ verticalAlign: -2, marginRight: 4 }} />Frame 2 ({wrongLeftForFrame2} wrong guess{wrongLeftForFrame2 === 1 ? '' : 'es'} until unlock)</>}
-        </button>
+      <div className={`frame-switcher${multiFrame?' frame-switcher-multi':''}`} aria-label="Scene clues">
+        {Array.from({length:frameCount},(_,i)=>{
+          const frame=i+1, unlocked=frame<=availableFrames;
+          const remaining=frame===1?0:Math.max(0,unlockAt(frame)-wrongCount);
+          return <button key={frame} type="button" className={`frame-tab ${activeFrame===frame?'active':''} ${unlocked?'':'locked'}`}
+            aria-pressed={activeFrame===frame} disabled={!unlocked}
+            aria-label={unlocked?`Frame ${frame}`:`Frame ${frame}, unlocks after ${remaining} more wrong guesses`}
+            onClick={()=>{setActiveFrame(frame);setImgErr(false);setImageRetry(0);setUnlockedToast(false)}}>
+            {frame>1 && (unlocked?<UnlockIcon size={12}/>:<LockIcon size={12}/>)}
+            <span>Frame {frame}</span>{!unlocked && <small>{multiFrame?`${remaining} miss${remaining===1?'':'es'}`:`(${remaining} wrong until unlock)`}</small>}
+          </button>;
+        })}
       </div>
 
       {unlockedToast && state.status === 'playing' && (
         <div style={{ maxWidth: 640, margin: '0 auto 10px', padding: '8px 12px', borderRadius: 10, background: 'var(--gold-soft)', border: '1px solid rgba(245,183,49,0.45)', color: 'var(--gold)', fontSize: 12, fontWeight: 700, textAlign: 'center' }}>
-          <SparklesIcon size={14} style={{ verticalAlign: -2, marginRight: 5 }} /> Bonus Frame 2 unlocked from the same title!
+          <SparklesIcon size={14} style={{ verticalAlign: -2, marginRight: 5 }} /> {multiFrame ? `Frame ${activeFrame} unlocked from the same title!` : 'Bonus Frame 2 unlocked from the same title!'}
         </div>
       )}
 
       <div className="media-frame landscape">
         {!imgErr ? (
           <img
-            src={currentUrl}
+            key={`${currentUrl}:${imageRetry}`}
+            src={imageRetry ? `${currentUrl}?retry=${imageRetry}` : currentUrl}
             alt="Obscure Marvel movie or show frame"
             onError={() => setImgErr(true)}
           />
         ) : (
-          <div style={{ height: '100%', display: 'grid', placeItems: 'center', padding: 20, textAlign: 'center', color: 'var(--text-muted)', fontSize: 13 }}>
-            Image couldn&apos;t load right now.{state.frame1Hint ? ` Clue: ${activeFrame === 2 && state.frame2Hint ? state.frame2Hint : state.frame1Hint}` : ' Try a guess or switch frames.'}
+          <div className="frame-image-fallback" role="status">
+            <p>Image couldn&apos;t load right now.{currentHint ? ` Clue: ${currentHint}` : ''}</p>
+            <div>
+              <button className="btn btn-ghost btn-sm" type="button" onClick={() => { setImageRetry(n => n + 1); setImgErr(false); }}>Retry image</button>
+              {mode === 'unlimited' && <button className="btn btn-ghost btn-sm" type="button" disabled={busy} onClick={() => onNewRound?.()}>Skip frame</button>}
+            </div>
           </div>
         )}
       </div>
@@ -204,20 +226,21 @@ export function FrameGame({ mode, dateStr, dayNumber = 1, movies, initialData, r
       <div className="guess-dots" aria-label="Guess tracker">
         {Array.from({ length: maxGuesses }).map((_, i) => {
           const g = state.guesses[i];
-          const cls = g ? (g.correct ? 'win' : 'wrong') : i >= bonusAfter ? 'bonus' : '';
+          const unlock = i >= bonusAfter;
+          const cls = g ? (g.correct ? 'win' : 'wrong') : unlock ? 'bonus' : '';
           return (
             <div
               key={i}
               className={`guess-dot ${cls}`}
-              title={i === bonusAfter ? (hasFrame2 ? 'Frame 2 unlocked' : 'Frame 2 unlocks after 5 wrong guesses') : `Guess ${i + 1} of ${maxGuesses}`}
+              title={multiFrame && i>0 && i%2===0 && i/2<frameCount ? `Frame ${i/2+1} unlocks after ${i} wrong guesses` : i===bonusAfter && !multiFrame ? (hasFrame2?'Frame 2 unlocked':'Frame 2 unlocks after 5 wrong guesses') : `Guess ${i+1} of ${maxGuesses}`}
             />
           );
         })}
       </div>
 
-      {wrongCount >= 3 && state.status === 'playing' && (activeFrame === 2 ? state.frame2Hint : state.frame1Hint) && (
+      {wrongCount >= 3 && state.status === 'playing' && currentHint && (
         <div style={{ maxWidth: 560, margin: '0 auto 10px', textAlign: 'center', fontSize: 12, color: 'var(--text-muted)' }}>
-          Hint: <span style={{ color: 'var(--gold)', fontWeight: 600 }}>{activeFrame === 2 && state.frame2Hint ? state.frame2Hint : state.frame1Hint}</span>
+          Hint: <span style={{ color: 'var(--gold)', fontWeight: 600 }}>{currentHint}</span>
         </div>
       )}
 
