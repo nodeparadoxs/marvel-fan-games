@@ -16,17 +16,16 @@ try{
  await host.screenshot({path:'/tmp/inc-v2-landing-desktop.png',fullPage:true});
  const small=await page(390,844);await small.goto(base+'/incursion/v2');await small.getByText('Pick your universe.').waitFor();await noOverflow(small);await small.screenshot({path:'/tmp/inc-v2-landing-mobile.png',fullPage:true});
  await host.getByRole('button',{name:'Create friends lobby'}).click();
- await host.getByText('ASSEMBLE YOUR EARTH.').waitFor();const link=host.url(),id=new URL(link).searchParams.get('room');assert.match(id,/^v2-/);
- await small.goto(link);await small.getByText('ASSEMBLE YOUR EARTH.').waitFor();await small.getByRole('button',{name:/Earth-1610/}).click();await small.getByRole('button',{name:'Ready up'}).click();
- await host.getByRole('button',{name:'Ready up'}).click();
+ await host.getByText('ASSEMBLE YOUR EARTH.').waitFor();const link=host.url(),id=new URL(link).searchParams.get('room');assert.match(id,/^v2q-/);
+ await small.goto(link);await small.getByText('ASSEMBLE YOUR EARTH.').waitFor();await small.getByRole('button',{name:/Earth-1610/}).click();
  await host.getByRole('checkbox',{name:/Open to strangers/}).check();
- await host.getByText('PUBLIC MATCHMAKING').waitFor();
+ await host.getByText('PUBLIC MATCHMAKING',{exact:true}).waitFor();
  const third=await page(1280,800);await third.goto(base+'/incursion/v2');await third.getByRole('button',{name:'Play with strangers'}).click();await third.getByText('ASSEMBLE YOUR EARTH.').waitFor();assert.equal(new URL(third.url()).searchParams.get('room'),id);
- await third.getByRole('button',{name:/Earth-838/}).click();await third.getByRole('button',{name:'Ready up'}).click();
- const fourth=await page(320,568);await fourth.goto(link);await fourth.getByText('ASSEMBLE YOUR EARTH.').waitFor();await fourth.getByRole('button',{name:/Earth-199999/}).click();await fourth.getByRole('button',{name:'Ready up'}).click();await noOverflow(fourth);
- await host.getByRole('button',{name:'Launch incursion'}).waitFor();await pause(2500);
+ await third.getByRole('button',{name:/Earth-838/}).click();
+ const fourth=await page(320,568);await fourth.goto(link);await fourth.getByText('ASSEMBLE YOUR EARTH.').waitFor();await fourth.getByRole('button',{name:/Earth-199999/}).click();await noOverflow(fourth);
+ await host.getByRole('button',{name:'Launch incursion'}).waitFor();
  await host.screenshot({path:'/tmp/inc-v2-lobby-desktop.png',fullPage:true});await small.screenshot({path:'/tmp/inc-v2-lobby-mobile.png',fullPage:true});
- await host.getByRole('button',{name:'Launch incursion'}).click();
+ await Promise.all([host,small,third,fourth].map(p=>p.getByRole('button',{name:'Ready up'}).click()));
  for(const p of [host,small,third,fourth])await p.getByText('ROUND 01').waitFor({timeout:12000});
  for(const p of [host,small,third,fourth])await noOverflow(p);
  await host.screenshot({path:'/tmp/inc-v2-battle-desktop.png',fullPage:true});await small.screenshot({path:'/tmp/inc-v2-battle-mobile.png',fullPage:true});await fourth.screenshot({path:'/tmp/inc-v2-battle-320.png',fullPage:true});
@@ -48,4 +47,26 @@ try{
  assert.equal(errors.length,0,JSON.stringify(errors));console.log('4 real browser clients: invite, public matchmaking, all ready, synchronized question, collision animation, sudden death, reconnect, responsive 320/390/desktop; no errors');
  // Practice is intentionally separate and starts with just one real user.
  const practice=await page(390,844);await practice.goto(base+'/incursion/v2');await practice.getByRole('button',{name:/Solo practice/}).click();await practice.getByText('TRAINING SIMULATION').waitFor();await practice.getByRole('button',{name:'Ready up'}).click();await practice.getByRole('button',{name:'Launch practice'}).click();await practice.getByText('TRAINING / SIMULATED').waitFor();await noOverflow(practice);console.log('Solo practice visibly labelled; no public matchmaking.');
+ for(const [width,height] of [[1365,900],[390,844]]){
+  const matchmaking=await page(width,height);
+  await matchmaking.goto(base+'/incursion/v2');
+  await matchmaking.getByRole('button',{name:'Play with strangers'}).click();
+  await matchmaking.getByText('PUBLIC MATCHMAKING',{exact:true}).waitFor();
+  const start=Date.now();
+  await matchmaking.getByRole('button',{name:'Ready up'}).click();
+  await matchmaking.getByText('SCANNING THE MULTIVERSE').waitFor();
+  await pause(1000);await noOverflow(matchmaking);
+  await matchmaking.screenshot({path:'/tmp/inc-v2-queue-search-'+width+'.png',fullPage:true});
+  await matchmaking.getByText('ASSEMBLING THE EARTHS').waitFor({timeout:8000});
+  assert.ok(Date.now()-start>=2800,'room filled too soon');
+  await matchmaking.screenshot({path:'/tmp/inc-v2-queue-fill-'+width+'.png',fullPage:true});
+  await matchmaking.getByText('INCURSION IMMINENT').waitFor({timeout:7000});
+  await matchmaking.getByText('ROUND 01').waitFor({timeout:9000});
+  const id=new URL(matchmaking.url()).searchParams.get('room'),s=state(id);
+  assert.equal(s.phase,'question');assert.equal(s.aiTeams.length,3);assert.equal(s.players.length,1);assert.equal(s.roster.length,4);assert.ok(Date.now()-start<14000);
+  await noOverflow(matchmaking);await matchmaking.locator('.iv-options button').first().click();
+  await matchmaking.getByText('Correct answer',{exact:true}).waitFor({timeout:15000});
+  console.log('Public queue '+width+'px: 3s search, staged fill, automatic launch, four challengers, real timed replies');
+ }
+
 }finally{await browser.close();server.close()}

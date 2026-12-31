@@ -85,13 +85,11 @@ multi-viewport regression `scripts/test-frame-browser.cjs`.
 The four-team mode lives at `/incursion/v2`; the original cooperative mode at
 `/incursion` is unchanged. The separate version URL is intended for review
 before production traffic changes. Rooms use the existing bounded Incursion
-table with a distinct **v2-** identifier and token namespace, so no migration or
+table with a distinct **v2q-** identifier and token namespace (isolated from the previous preview), so no migration or
 changes to legacy rooms are required.
 
 - Four Earths, up to four real agents per team. Invite-only by default; hosts
-  can open matchmaking to real strangers when desired. All four teams must
-  be occupied and ready before the host starts. Practice is a separate,
-  explicitly labelled simulation and cannot appear in public matchmaking.
+  can open matchmaking when desired. Public ready-up starts a three-second real-player search, then progressively fills empty Earths with AI challengers and launches once all human players are ready. A real invitee can claim a provisional seat before launch. Private rooms wait for friends indefinitely within the existing room TTL. Practice is a separate, explicitly labelled simulation and cannot appear in public matchmaking.
 - The same ten question types as the existing game are shuffled. Each agent
   has one immutable answer; missed votes count against team accuracy.
   Wrong-answer percentages move worlds toward convergence. Server-side
@@ -106,3 +104,11 @@ changes to legacy rooms are required.
   PLAYWRIGHT_PATH as needed).
 
 Original visual review URL (unchanged): https://cc1dc567-marvel-fan-games.stuff4rad.workers.dev/incursion/v2
+
+Current matchmaking review: https://42e57705-marvel-fan-games.stuff4rad.workers.dev/incursion/v2
+
+The queue has an animated search / assemble / launch bar, counts real humans
+separately from occupied Earths, starts vacancy fill after three seconds, and
+launches automatically when all human players are ready and four Earths are
+occupied. AI responses are staggered and vary in accuracy; no AI is inserted
+into a private room. The previous review URL remains frozen.

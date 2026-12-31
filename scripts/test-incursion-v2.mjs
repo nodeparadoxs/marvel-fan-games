@@ -18,7 +18,7 @@ test('private friend lobby, join any Earth, public switch, real ready/start, cha
  const f=fixture(),tokens=Array.from({length:5},()=>crypto.randomUUID()),nonce=crypto.randomUUID();
  const host=await f.call(tokens[0],{create:nonce,team:2,open:false});
  const id=host.id;
- assert.match(id,/^v2-/);assert.equal(host.me.team,2);assert.equal(host.public,false);
+ assert.match(id,/^v2q-/);assert.equal(host.me.team,2);assert.equal(host.public,false);
  assert.equal((await f.call(tokens[0],{create:nonce,team:2,open:false})).id,id);
  assert.equal((await f.call(tokens[1],{action:'find'})).id,null);
  const peek=await f.call(tokens[1],{id});assert.equal(peek.me,null);assert.equal(peek.question,null);
@@ -99,4 +99,36 @@ test('practice isolated, no fake agents in live rooms, limits, host promotion an
  await f.call(other,{id:r.id},403,'https://third-party.test');
  await f.call(other,{id:r.id,action:'vote',round:0,vote:7},400);
  const old=await worker.fetch(new Request(origin+'/api/incursion',{method:'POST',headers:{'Content-Type':'application/json',Origin:origin},body:JSON.stringify({id:r.id,token:other})}),makeEnv(f.db),{waitUntil(){}});assert.equal(old.status,400);
+});
+test('public matchmaking starts real search on ready, fills after three seconds and launches automatically',async()=>{
+ const f=fixture(),host=crypto.randomUUID();
+ const r=await f.call(host,{create:crypto.randomUUID(),team:0,open:true}),id=r.id;
+ assert.equal(r.queueAt,0);assert.equal(r.aiFilled,0);
+ let q=await f.call(host,{id,action:'ready',ready:true});
+ assert.ok(q.queueAt>0);assert.equal(q.aiFilled,0);assert.equal(q.phase,'lobby');
+ function elapsed(ms){let s=f.state(id);s.queueAt=Date.now()-ms;f.save(id,s)}
+ elapsed(2500);q=await f.call(host,{id});assert.equal(q.aiFilled,0);assert.equal(q.filled.filter(n=>n>0).length,1);
+ elapsed(3100);q=await f.call(host,{id});assert.equal(q.aiFilled,1);assert.equal(q.filled.filter(n=>n>0).length,2);
+ elapsed(4200);q=await f.call(host,{id});assert.equal(q.aiFilled,2);
+ elapsed(5300);q=await f.call(host,{id});assert.equal(q.aiFilled,3);assert.equal(q.filled.filter(n=>n>0).length,4);assert.ok(q.launchAt>q.serverNow);
+ assert.equal(q.players.length,1);assert.equal(q.counts.reduce((a,b)=>a+b,0),1);assert.equal(q.phase,'lobby');
+ let s=f.state(id);s.launchAt=Date.now()-1;f.save(id,s);
+ q=await f.call(host,{id});assert.equal(q.phase,'question');assert.equal(q.eligible,4);assert.equal(q.locked,0);assert.equal(q.question.key,undefined);assert.equal(q.players.length,1);
+ s=f.state(id);assert.equal(s.planned.length,3);assert.ok(s.planned.every(v=>v.at>Date.now()&&v.vote>=0&&v.vote<s.deck[0].options.length));
+ const first=s.planned[0];s.planned[0].at=Date.now()-1;f.save(id,s);
+ q=await f.call(host,{id});assert.equal(q.locked,1);assert.equal(q.vote,undefined);assert.equal(q.question.key,undefined);assert.equal(f.state(id).votes[first.hash],first.vote);
+});
+test('private waiting stays bot-free; opening after friend joins fills empty worlds; real join replaces provisional challenger',async()=>{
+ const f=fixture(),host=crypto.randomUUID(),friend=crypto.randomUUID(),guest=crypto.randomUUID();
+ const {id}=await f.call(host,{create:crypto.randomUUID(),team:0});
+ await f.call(host,{id,action:'ready',ready:true});
+ let s=f.state(id);s.queueAt=Date.now()-6000;f.save(id,s);
+ let r=await f.call(host,{id});assert.equal(r.aiFilled,0);assert.equal(r.launchAt,0);assert.equal(r.queueAt,0);
+ await f.call(friend,{id,action:'join',team:1});await f.call(friend,{id,action:'ready',ready:true});
+ r=await f.call(host,{id,action:'public',open:true});assert.ok(r.queueAt>0);assert.equal(r.aiFilled,0);
+ s=f.state(id);s.queueAt=Date.now()-5100;f.save(id,s);
+ r=await f.call(host,{id});assert.equal(r.aiFilled,2);assert.ok(r.launchAt>r.serverNow);
+ r=await f.call(guest,{id,action:'join',team:2});assert.equal(r.aiFilled,1);assert.equal(r.launchAt,0);assert.equal(r.me.team,2);assert.equal(r.players.length,3);assert.equal(r.phase,'lobby');
+ await f.call(host,{id,action:'public',open:false});r=await f.call(friend,{id});assert.equal(r.aiFilled,0);assert.equal(r.queueAt,0);assert.equal(r.launchAt,0);
+ assert.equal((await f.call(guest,{action:'find'})).id,null);
 });
