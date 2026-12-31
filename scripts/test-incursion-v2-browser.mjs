@@ -12,13 +12,13 @@ const set=(id,s)=>db.prepare('UPDATE incursions SET state=?,version=version+1 WH
 async function page(width,height){const c=await browser.newContext({viewport:{width,height}});const p=await c.newPage();p.on('pageerror',e=>errors.push(e.message));pages.push(p);return p}
 async function noOverflow(p){assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1),'Horizontal overflow at '+JSON.stringify(p.viewportSize()))}
 try{
- const host=await page(1365,900);await host.goto(base+'/incursion/v2');await host.getByText('Pick your universe.').waitFor();await noOverflow(host);
+ const host=await page(1365,900);await host.goto(base+'/incursion');await host.getByText('Pick your universe.').waitFor();await noOverflow(host);
  await host.screenshot({path:'/tmp/inc-v2-landing-desktop.png',fullPage:true});
  const small=await page(390,844);await small.goto(base+'/incursion/v2');await small.getByText('Pick your universe.').waitFor();await noOverflow(small);await small.screenshot({path:'/tmp/inc-v2-landing-mobile.png',fullPage:true});
  await host.getByRole('button',{name:'Create friends lobby'}).click();
- await host.getByText('ASSEMBLE YOUR EARTH.').waitFor();const link=host.url(),id=new URL(link).searchParams.get('room');assert.match(id,/^v2q-/);
+ await host.getByText('ASSEMBLE YOUR EARTH.').waitFor();const link=host.url(),id=new URL(link).searchParams.get('room');assert.match(id,/^v2r-/);
  await small.goto(link);await small.getByText('ASSEMBLE YOUR EARTH.').waitFor();await small.getByRole('button',{name:/Earth-1610/}).click();
- await host.getByRole('checkbox',{name:/Open to strangers/}).check();
+ await host.getByRole('checkbox',{name:/Open to strangers/}).click();
  await host.getByText('PUBLIC MATCHMAKING',{exact:true}).waitFor();
  const third=await page(1280,800);await third.goto(base+'/incursion/v2');await third.getByRole('button',{name:'Play with strangers'}).click();await third.getByText('ASSEMBLE YOUR EARTH.').waitFor();assert.equal(new URL(third.url()).searchParams.get('room'),id);
  await third.getByRole('button',{name:/Earth-838/}).click();
@@ -37,7 +37,13 @@ try{
  const coordsAfter=await host.locator('.iv-world').nth(1).evaluate(e=>({x:e.getBoundingClientRect().left,y:e.getBoundingClientRect().top}));
  assert.ok(Math.hypot(coordsBefore.x-coordsAfter.x,coordsBefore.y-coordsAfter.y)>5,'No visible movement');
  await host.getByText('INCURSION DETECTED').waitFor();await host.screenshot({path:'/tmp/inc-v2-collision-desktop.png',fullPage:true});await small.screenshot({path:'/tmp/inc-v2-collision-mobile.png',fullPage:true});
- await host.getByText('FINAL TWO / SUDDEN DEATH').waitFor({timeout:15000});
+ await host.locator('.iv-sudden-alert').waitFor({timeout:15000});
+ await small.locator('.iv-sudden-alert').waitFor({timeout:7000});
+ assert.equal(await host.locator('.iv-options button').count(),0);
+ await host.screenshot({path:'/tmp/inc-v2-sudden-announcement-desktop.png',fullPage:true});
+ await small.screenshot({path:'/tmp/inc-v2-sudden-announcement-mobile.png',fullPage:true});
+ await host.locator('.iv-options button').first().waitFor({timeout:15000});
+ await small.getByText('Spectating',{exact:true}).waitFor({timeout:10000});
  await host.screenshot({path:'/tmp/inc-v2-sudden-desktop.png',fullPage:true});
  assert.equal(await small.getByText('Spectating',{exact:true}).count(),1);
  s=state(id);q=s.deck[s.round%s.deck.length];const wrong2=(q.key+1)%q.options.length;await host.locator('.iv-options button').nth(q.key).click();await fourth.locator('.iv-options button').nth(wrong2).click();
@@ -47,6 +53,11 @@ try{
  assert.equal(errors.length,0,JSON.stringify(errors));console.log('4 real browser clients: invite, public matchmaking, all ready, synchronized question, collision animation, sudden death, reconnect, responsive 320/390/desktop; no errors');
  // Practice is intentionally separate and starts with just one real user.
  const practice=await page(390,844);await practice.goto(base+'/incursion/v2');await practice.getByRole('button',{name:/Solo practice/}).click();await practice.getByText('TRAINING SIMULATION').waitFor();await practice.getByRole('button',{name:'Ready up'}).click();await practice.getByRole('button',{name:'Launch practice'}).click();await practice.getByText('TRAINING / SIMULATED').waitFor();await noOverflow(practice);console.log('Solo practice visibly labelled; no public matchmaking.');
+ const legacy=await page(390,844);await legacy.goto(base+'/incursion');await legacy.getByRole('link',{name:/Original co-op Incursion/}).click();
+ await legacy.waitForFunction(()=>location.pathname==='/incursion/legacy'&&new URLSearchParams(location.search).has('room'));
+ const legacyId=new URL(legacy.url()).searchParams.get('room');assert.match(legacyId,/^[0-9a-f-]{36}$/);await legacy.goto(base+'/incursion?room='+legacyId);await legacy.waitForFunction(id=>location.pathname==='/incursion/legacy'&&new URLSearchParams(location.search).get('room')===id,legacyId);
+ await legacy.locator('.inc .scope').waitFor();console.log('Original cooperative link and previously issued room URL remain playable');
+
  for(const [width,height] of [[1365,900],[390,844]]){
   const matchmaking=await page(width,height);
   await matchmaking.goto(base+'/incursion/v2');

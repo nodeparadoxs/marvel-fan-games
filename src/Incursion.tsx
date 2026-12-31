@@ -55,7 +55,7 @@ export default function Incursion(){
       throw Error(result.error||'Connection failed')
     }
     if(!uuid.test(result.id)||!Array.isArray(result.options)||!Array.isArray(result.counts))throw Error('Invalid room response')
-    if(!id)history.replaceState(null,'','/incursion?room='+result.id)
+    if(!id)history.replaceState(null,'','/incursion/legacy?room='+result.id)
     latest.current=result
     setRoom(result);warn('');failures.current=0;stopped.current=false;ok=true
   }catch(e){
@@ -109,7 +109,7 @@ export default function Incursion(){
     chatAttempt.current=undefined
   }
  }
- if(!room)return <div className="inc inc-connecting"><div className="console" aria-live="polite"><Orbit size={32}/><strong>INCURSION</strong><p>{error||'Linking to command…'}</p>{error&&<button onClick={retryConnection}>Retry connection</button>}<a href={location.search?'/incursion':'/'}>{location.search?'Start a new room ↗':'Back to Arcade 616 ↗'}</a></div></div>
+ if(!room)return <div className="inc inc-connecting"><div className="console" aria-live="polite"><Orbit size={32}/><strong>INCURSION</strong><p>{error||'Linking to command…'}</p>{error&&<button onClick={retryConnection}>Retry connection</button>}<a href={location.search?'/incursion/legacy':'/'}>{location.search?'Start a new room ↗':'Back to Arcade 616 ↗'}</a></div></div>
  const r=room,total=r.counts.reduce((a,b)=>a+b,0),shown=r.key!==undefined,final=shown&&r.round===9,won=r.key===r.leader
  const distance=50+5*r.score
  const status=final?(distance>50?'Earth saved':'Incursion'):(shown?(won?'Orbit restored +5%':'Closing in −5%'):'Collision risk')
@@ -128,7 +128,7 @@ export default function Incursion(){
  <div className="track"><ScanLine size={18}/> Round {String(r.round+1).padStart(2,'0')} / 10
  <div>{Array.from({length:10},(_,i)=><i key={i} className={i<=r.round?'lit':''}/>)}</div>
  <Users size={16}/>{r.players} {r.players===1?'agent':'agents'}</div>
- {error&&<div className="connection-error" role="status"><span>{error}</span><button disabled={pending} onClick={retryConnection}>Retry</button><a href="/incursion">New room ↗</a></div>}
+ {error&&<div className="connection-error" role="status"><span>{error}</span><button disabled={pending} onClick={retryConnection}>Retry</button><a href="/incursion/legacy">New room ↗</a></div>}
  <main>
  <article>
  <label><Target size={17}/>{r.game}<span/>{shown?'Vote closed':total+' / '+r.players+' voted'}</label>
@@ -137,7 +137,7 @@ export default function Incursion(){
  <div className="choices">{r.options.map((o,i)=><button key={i} disabled={shown||pending||stopped.current} aria-pressed={r.vote===i} className={r.key===i?'right':r.vote===i?'picked':''} onClick={()=>void send({vote:i},'action')}>
  <b>{r.key===i?'✓':'ABCD'[i]}</b>{o}<span/>{total>0&&<small>{Math.round(100*r.counts[i]/total)}%</small>}</button>)}</div>
  <footer aria-live="polite"><div>{shown?(won?'Correct! ':'Incorrect. ')+(final?status:'Team chose '+r.options[r.leader]):total&&r.leader<0?'Tie — change a vote':r.vote==null?'Select your vote':'Vote recorded · '+r.options[r.vote]}</div>
- {final?<a href="/incursion">Play again ↗</a>:r.host?<button disabled={pending||stopped.current||(!shown&&r.leader<0)} onClick={()=>void send({action:shown?'next':'resolve'},'action')}>{shown?'Next round':'Lock team vote'}<ChevronRight size={17}/></button>:<small>Host controls rounds</small>}</footer>
+ {final?<a href="/incursion/legacy">Play again ↗</a>:r.host?<button disabled={pending||stopped.current||(!shown&&r.leader<0)} onClick={()=>void send({action:shown?'next':'resolve'},'action')}>{shown?'Next round':'Lock team vote'}<ChevronRight size={17}/></button>:<small>Host controls rounds</small>}</footer>
  </article>
  <aside><label><Radio size={18}/> Team comms <span/> <small>● Agent {r.agent}{r.host?' · HOST':''}</small></label>
  <div ref={log} className="log"><div><i className="pilot"/><div><b>Nova</b>{r.hint||'Compare your clues before locking in.'}</div></div>

@@ -3,11 +3,11 @@ import { sha256Hex } from './crypto';
 import { deck, type Question } from './incursion';
 type ImageIssuer = (url:string,blur:boolean,brightness?:number|null)=>Promise<string>;
 const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
-const RID=/^v2q-[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
-const TTL=7_200_000, OFFLINE=35_000, LEASE=90_000, ANSWER=20_000, FINAL_ANSWER=15_000, REVEAL=6_000, SEARCH=3_000, FILL_STEP=1_000, LAUNCH=2_200;
+const RID=/^v2r-[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
+const TTL=7_200_000, OFFLINE=35_000, LEASE=90_000, ANSWER=20_000, FINAL_ANSWER=15_000, REVEAL=6_000, SEARCH=3_000, FILL_STEP=1_000, LAUNCH=2_200, SUDDEN_INTRO=3_600;
 type Team=0|1|2|3;
 type Player={hash:string; agent:number; team:Team; seen:number; ready:boolean; lastChat?:number; lastOp?:string};
-type Phase='lobby'|'question'|'reveal'|'finished';
+type Phase='lobby'|'question'|'reveal'|'intermission'|'finished';
 type Earth={damage:number; eliminated:boolean; correct:number; total:number; last:number|null};
 type State={v:2; practice:boolean; phase:Phase; public:boolean; host:string; players:Player[]; teams:Earth[]; deck:Question[]; round:number; deadline:number; votes:Record<string,number>; roster:{hash:string;team:Team}[]; sudden:boolean; finalPair:number[]; collision:number[]; winner:number|null; chat:{agent:number;team:Team;text:string}[]; lastActivity:number; queueAt?:number; launchAt?:number; aiTeams?:number[]; planned?:{hash:string;vote:number;at:number}[]};
 type Input={token:string;id?:string;create?:string;team?:Team;action?:'find'|'join'|'ready'|'public'|'start'|'vote'|'chat'|'leave';open?:boolean;practice?:boolean;ready?:boolean;round?:number;vote?:number;text?:string;op?:string};
@@ -140,7 +140,7 @@ function view(s:State,id:string,hash:string,now:number){
  const shown=s.phase==='reveal'||s.phase==='finished';
  const synthetic=aiTeams(s);
  const filled=range(4).map(i=>active.filter(p=>p.team===i).length+(synthetic.includes(i)?1:0));
- const canSee=!!member&&s.phase!=='lobby';
+ const canSee=!!member&&(s.phase==='question'||s.phase==='reveal'||s.phase==='finished');
  return {id,practice:s.practice,phase:s.phase,host:s.host===hash,me:member?{agent:member.agent,team:member.team,ready:member.ready}:null,public:s.public,counts,filled,active:filled,aiFilled:synthetic.length,queueAt:s.queueAt||0,launchAt:s.launchAt||0,
    ready:range(4).map(i=>active.filter(p=>p.team===i&&p.ready).length+(synthetic.includes(i)?1:0)), canStart:canStart(s,now),
    players:s.players.map(p=>({agent:p.agent,team:p.team,online:now-p.seen<OFFLINE,ready:p.ready,answered:s.votes[p.hash]!==undefined})),
@@ -153,21 +153,21 @@ export async function incursionV2(req:Request,env:Env,image:ImageIssuer,ip='loca
  if(req.method!=='POST')return err('Method not allowed',405);
  if(req.headers.get('origin')!==new URL(req.url).origin||req.headers.get('sec-fetch-site')==='cross-site')return err('Invalid origin',403);
  const b=await read(req);if(!b)return err('Invalid request');
- const now=Date.now(),hash=await sha256Hex('v2q:'+b.token);
+ const now=Date.now(),hash=await sha256Hex('v2r:'+b.token);
  if(b.action==='find'){
-  const rows=await env.DB.prepare("SELECT id,state FROM incursions WHERE id LIKE 'v2q-%' AND expires>? AND finished=0 AND CASE WHEN json_valid(state) THEN json_extract(state,'$.phase')='lobby' AND json_extract(state,'$.public')=1 AND json_extract(state,'$.lastActivity')>? ELSE 0 END ORDER BY created LIMIT 24").bind(now,now-OFFLINE).all<{id:string,state:string}>();
+  const rows=await env.DB.prepare("SELECT id,state FROM incursions WHERE id LIKE 'v2r-%' AND expires>? AND finished=0 AND CASE WHEN json_valid(state) THEN json_extract(state,'$.phase')='lobby' AND json_extract(state,'$.public')=1 AND json_extract(state,'$.lastActivity')>? ELSE 0 END ORDER BY created LIMIT 24").bind(now,now-OFFLINE).all<{id:string,state:string}>();
   for(const row of rows.results){const s:State=JSON.parse(row.state);if(occupied(s,now).some(n=>n<4))return json({id:row.id,counts:occupied(s,now)})}
   return json({id:null});
  }
  let id=b.id;
  if(!id){
-  const nonce=await sha256Hex(hash+':'+b.create),net=await sha256Hex('incursion-v2q-network:'+ip.slice(0,80));
-  await env.DB.prepare("DELETE FROM incursions WHERE id LIKE 'v2q-%' AND expires<=?").bind(now).run();
+  const nonce=await sha256Hex(hash+':'+b.create),net=await sha256Hex('incursion-v2r-network:'+ip.slice(0,80));
+  await env.DB.prepare("DELETE FROM incursions WHERE id LIKE 'v2r-%' AND expires<=?").bind(now).run();
   const existing=await env.DB.prepare('SELECT id FROM incursions WHERE creation_key=?').bind(nonce).first<{id:string}>();
   if(existing)id=existing.id;
   else{
-   id='v2q-'+crypto.randomUUID();
-   const claim=await env.DB.prepare(`INSERT OR IGNORE INTO incursions(id,state,expires,creator,creator_net,creation_key,created) SELECT ?, '', ?, ?, ?, ?, ? WHERE (SELECT count(*) FROM incursions WHERE id LIKE 'v2q-%' AND expires>?)<64 AND (SELECT count(*) FROM incursions WHERE creator=? AND finished=0 AND expires>?)<3 AND (SELECT count(*) FROM incursions WHERE creator_net=? AND created>?)<10`).bind(id,now+60_000,hash,net,nonce,now,now,hash,now,net,now-60_000).run();
+   id='v2r-'+crypto.randomUUID();
+   const claim=await env.DB.prepare(`INSERT OR IGNORE INTO incursions(id,state,expires,creator,creator_net,creation_key,created) SELECT ?, '', ?, ?, ?, ?, ? WHERE (SELECT count(*) FROM incursions WHERE id LIKE 'v2r-%' AND expires>?)<64 AND (SELECT count(*) FROM incursions WHERE creator=? AND finished=0 AND expires>?)<3 AND (SELECT count(*) FROM incursions WHERE creator_net=? AND created>?)<10`).bind(id,now+60_000,hash,net,nonce,now,now,hash,now,net,now-60_000).run();
    if(!claim.meta.changes){const dupe=await env.DB.prepare('SELECT id FROM incursions WHERE creation_key=?').bind(nonce).first<{id:string}>();if(dupe)id=dupe.id;else return json({error:'Room limit reached. Try joining a room.',code:'capacity'},429,30)}
    else{
     try{
@@ -225,10 +225,14 @@ export async function incursionV2(req:Request,env:Env,image:ImageIssuer,ip='loca
     for(const plan of s.planned||[]){if(plan.at<=now&&plan.at<=s.deadline&&s.votes[plan.hash]===undefined)s.votes[plan.hash]=plan.vote}
     if(s.roster.length>0&&s.roster.every(p=>s.votes[p.hash]!==undefined)&&s.deadline>now+1200)s.deadline=now+1200;
     if(now>=s.deadline){scoreRound(s);s.phase='reveal';s.deadline=now+REVEAL}
-  }else if(s.phase==='reveal'&&now>=s.deadline){
+  }else if((s.phase==='reveal'||s.phase==='intermission')&&now>=s.deadline){
     if(s.winner!==null){s.phase='finished';s.deadline=0}
-    else{
-      if(s.collision.length===2&&!s.sudden){s.sudden=true;for(const t of s.finalPair)s.teams[t].damage=0}
+    else if(s.phase==='reveal'&&s.collision.length===2&&!s.sudden){
+      // A synchronized, answer-free intermission: give every client time to
+      // see the two finalists and the sudden-death announcement before the timer.
+      s.sudden=true;for(const t of s.finalPair)s.teams[t].damage=0;
+      s.collision=[];s.phase='intermission';s.deadline=now+SUDDEN_INTRO;
+    }else{
       s.collision=[];s.round++;
       if(s.round%s.deck.length===0){
        try{s.deck=await makeDeck(env,image)}catch{return json({error:'Loading next set of questions. Retrying…',code:'busy'},503,3)}

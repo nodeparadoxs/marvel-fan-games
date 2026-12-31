@@ -896,7 +896,7 @@ const RELEASE_FRONTEND_BASE = 'https://raw.githubusercontent.com/nodeparadoxs/ma
 // Must match <meta name="arcade-build"> in index.html. If the deployed
 // ASSETS bundle is from an older build (worker-only deploy), the SPA shell
 // is served from the committed release/ copy on GitHub instead.
-const FRONTEND_BUILD = '2026-12-30-incursion-v2-queue3';
+const FRONTEND_BUILD = '2026-12-30-incursion-v2-live4';
 
 async function serveReleasedFrontend(request: Request, path: string): Promise<Response | null> {
   // Fallback only: the caller tries the deployed ASSETS bundle first. This
@@ -944,7 +944,7 @@ export default {
     try {
       // A version URL is a review surface, not a second copy of the account/admin APIs.
       if (url.hostname.endsWith('-marvel-fan-games.stuff4rad.workers.dev')) {
-        const previewPath = path === '/incursion/v2' || path === '/api/incursion/v2' || path.startsWith('/assets/') || /^\/incursion\/(atlas|dome|tower)\.webp$/.test(path) || path.startsWith('/api/img/');
+        const previewPath = path === '/incursion' || path === '/incursion/v2' || path === '/incursion/legacy' || path === '/api/incursion/v2' || path === '/api/incursion' || path.startsWith('/assets/') || /^\/incursion\/(atlas|dome|tower)\.webp$/.test(path) || path.startsWith('/api/img/');
         if (path === '/robots.txt') return new Response('User-agent: *\nDisallow: /\n', {headers:{'Content-Type':'text/plain','X-Robots-Tag':'noindex'}});
         if (!previewPath) {
           if (path.startsWith('/api/')) return err('Not available on the Incursion preview',404);

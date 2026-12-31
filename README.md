@@ -82,10 +82,8 @@ multi-viewport regression `scripts/test-frame-browser.cjs`.
 
 ### Incursion V2 — Collision Protocol (review)
 
-The four-team mode lives at `/incursion/v2`; the original cooperative mode at
-`/incursion` is unchanged. The separate version URL is intended for review
-before production traffic changes. Rooms use the existing bounded Incursion
-table with a distinct **v2q-** identifier and token namespace (isolated from the previous preview), so no migration or
+The four-team mode is the default at `/incursion` (with `/incursion/v2` as an alias); the original cooperative mode remains at `/incursion/legacy`. Previously issued legacy room URLs are automatically routed to the cooperative mode. Rooms use the existing bounded Incursion
+table with a distinct **v2r-** identifier and token namespace (isolated from the previous preview), so no migration or
 changes to legacy rooms are required.
 
 - Four Earths, up to four real agents per team. Invite-only by default; hosts
@@ -94,7 +92,7 @@ changes to legacy rooms are required.
   has one immutable answer; missed votes count against team accuracy.
   Wrong-answer percentages move worlds toward convergence. Server-side
   first-contact geometry determines the destroyed pair; sudden death uses
-  the next higher team accuracy, with ties continuing.
+  the next higher team accuracy, with ties continuing. A synchronized 3.6-second sudden-death notification announces the final two Earths before the next question or answer timer starts.
 - Server-authoritative deadlines, atomic version checks, reconnectable
   sessions, capped room creation and bounded chat. No answer keys or opposing
   answers are exposed before a synchronized reveal.
@@ -112,3 +110,11 @@ separately from occupied Earths, starts vacancy fill after three seconds, and
 launches automatically when all human players are ready and four Earths are
 occupied. AI responses are staggered and vary in accuracy; no AI is inserted
 into a private room. The previous review URL remains frozen.
+
+Production release approved December 30, 2026. The live navigation enters
+Collision Protocol at /incursion. The original cooperative game is accessible
+from the lobby and at /incursion/legacy; existing legacy invite IDs redirect
+into that view. The final-two transition waits on a shared, answer-free
+3.6-second announcement before opening the sudden-death question. New
+production rooms use v2r- IDs so archived preview clients cannot mutate the
+new match protocol. No new D1 schema or data migration is required.

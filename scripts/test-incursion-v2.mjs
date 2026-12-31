@@ -18,7 +18,7 @@ test('private friend lobby, join any Earth, public switch, real ready/start, cha
  const f=fixture(),tokens=Array.from({length:5},()=>crypto.randomUUID()),nonce=crypto.randomUUID();
  const host=await f.call(tokens[0],{create:nonce,team:2,open:false});
  const id=host.id;
- assert.match(id,/^v2q-/);assert.equal(host.me.team,2);assert.equal(host.public,false);
+ assert.match(id,/^v2r-/);assert.equal(host.me.team,2);assert.equal(host.public,false);
  assert.equal((await f.call(tokens[0],{create:nonce,team:2,open:false})).id,id);
  assert.equal((await f.call(tokens[1],{action:'find'})).id,null);
  const peek=await f.call(tokens[1],{id});assert.equal(peek.me,null);assert.equal(peek.question,null);
@@ -65,7 +65,9 @@ test('first actual contact destroys only two, round accuracy normalized across t
     assert.deepEqual(reveal.collision,[1,2]);assert.equal(reveal.teams.filter(x=>x.eliminated).length,2);
     const [a,b]=reveal.collision.map(i=>reveal.teams[i]);assert.ok(Math.abs(Math.hypot(a.x-b.x,a.y-b.y)-15.5)<.001);
     pair=reveal.finalPair;f.advance(id);
-    const sudden=await f.call(tokens[0],{id});assert.equal(sudden.sudden,true);assert.deepEqual(pair,[0,3]);assert.equal(sudden.teams[0].damage,0);break;
+    const intro=await f.call(tokens[0],{id});assert.equal(intro.sudden,true);assert.equal(intro.phase,'intermission');assert.equal(intro.question,null);assert.ok(intro.deadline-intro.serverNow>=3500);assert.deepEqual(pair,[0,3]);assert.equal(intro.teams[0].damage,0);
+    const other=await f.call(tokens[3],{id});assert.equal(other.phase,'intermission');assert.equal(other.deadline,intro.deadline);assert.equal(other.question,null);
+    f.advance(id);const sudden=await f.call(tokens[0],{id});assert.equal(sudden.phase,'question');assert.equal(sudden.sudden,true);assert.ok(sudden.deadline-sudden.serverNow>=14900);break;
   }
   f.advance(id);await f.call(tokens[0],{id});
  }
