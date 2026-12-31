@@ -79,3 +79,42 @@ uniform or near-black images, displays a loading state, times out stalled
 clues and offers no-penalty retry/skip. A user-controlled brightness button
 helps with intentionally dark but valid scene stills. Run `npm test` and the
 multi-viewport regression `scripts/test-frame-browser.cjs`.
+
+### Incursion V2 — Collision Protocol (review)
+
+The four-team mode is the default at `/incursion` (with `/incursion/v2` as an alias); the original cooperative mode remains at `/incursion/legacy`. Previously issued legacy room URLs are automatically routed to the cooperative mode. Rooms use the existing bounded Incursion
+table with a distinct **v2r-** identifier and token namespace (isolated from the previous preview), so no migration or
+changes to legacy rooms are required.
+
+- Four Earths, up to four real agents per team. Invite-only by default; hosts
+  can open matchmaking when desired. Public ready-up starts a three-second real-player search, then progressively fills empty Earths with AI challengers and launches once all human players are ready. A real invitee can claim a provisional seat before launch. Private rooms wait for friends indefinitely within the existing room TTL. Practice is a separate, explicitly labelled simulation and cannot appear in public matchmaking.
+- The same ten question types as the existing game are shuffled. Each agent
+  has one immutable answer; missed votes count against team accuracy.
+  Wrong-answer percentages move worlds toward convergence. Server-side
+  first-contact geometry determines the destroyed pair; sudden death uses
+  the next higher team accuracy, with ties continuing. A synchronized 3.6-second sudden-death notification announces the final two Earths before the next question or answer timer starts.
+- Server-authoritative deadlines, atomic version checks, reconnectable
+  sessions, capped room creation and bounded chat. No answer keys or opposing
+  answers are exposed before a synchronized reveal.
+- Run `npm test`, `npm run typecheck:worker`, `npm run build`.
+  Optional multi-client browser regression: `node scripts/test-incursion-v2-browser.mjs`
+  with Chromium and Playwright available (set CHROMIUM_EXECUTABLE and
+  PLAYWRIGHT_PATH as needed).
+
+Original visual review URL (unchanged): https://cc1dc567-marvel-fan-games.stuff4rad.workers.dev/incursion/v2
+
+Current matchmaking review: https://42e57705-marvel-fan-games.stuff4rad.workers.dev/incursion/v2
+
+The queue has an animated search / assemble / launch bar, counts real humans
+separately from occupied Earths, starts vacancy fill after three seconds, and
+launches automatically when all human players are ready and four Earths are
+occupied. AI responses are staggered and vary in accuracy; no AI is inserted
+into a private room. The previous review URL remains frozen.
+
+Production release approved December 30, 2026. The live navigation enters
+Collision Protocol at /incursion. The original cooperative game is accessible
+from the lobby and at /incursion/legacy; existing legacy invite IDs redirect
+into that view. The final-two transition waits on a shared, answer-free
+3.6-second announcement before opening the sudden-death question. New
+production rooms use v2r- IDs so archived preview clients cannot mutate the
+new match protocol. No new D1 schema or data migration is required.

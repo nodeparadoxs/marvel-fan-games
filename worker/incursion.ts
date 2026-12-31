@@ -4,7 +4,7 @@ import { BOX_OFFICE_FILMS, EMOJI_PLOTS } from './content-extra';
 import { extraScenes, scenesFor } from './frame-scenes';
 
 type ImageIssuer = (url: string, blur: boolean, brightness?: number | null) => Promise<string>;
-type Question = { game: string; prompt: string; options: string[]; key: number; hint: string; picture: string };
+export type Question = { game: string; prompt: string; options: string[]; key: number; hint: string; picture: string };
 type Player = { hash: string; agent: number; seen: number; lastChat?: number; lastOp?: string };
 type State = {
   deck: Question[]; players: Player[]; host: string; votes: Record<string, number>;
@@ -28,7 +28,7 @@ const str = (x: unknown): x is string => typeof x === 'string' && x.trim().lengt
 const strings = (x: unknown): string[] => Array.isArray(x) ? x.filter(str) : [];
 const parse = (x: string) => { try { return JSON.parse(x); } catch { return null; } };
 
-async function deck(env: Env, image: ImageIssuer): Promise<Question[]> {
+export async function deck(env: Env, image: ImageIssuer): Promise<Question[]> {
   async function rows(table: string, filter = '1') {
     return (await env.DB.prepare('SELECT * FROM content_' + table + ' WHERE active=1 AND ' + filter + ' ORDER BY random() LIMIT 40').all<any>()).results;
   }
